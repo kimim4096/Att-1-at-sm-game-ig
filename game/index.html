@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Derelict</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000a10; display: grid; place-items: center; overflow: hidden; }
+  #wrap { position: relative; width: min(100vw, calc(100vh * 320 / 176)); aspect-ratio: 320 / 176; container-type: inline-size;
+          font-family: Menlo, Consolas, monospace; color: #e8dfc0; }
+  canvas { width: 100% !important; height: 100% !important; image-rendering: pixelated; display: block; }
+  #hud { position: absolute; inset: 1.5cqw 2cqw auto; display: flex; justify-content: space-between; font-size: 2cqw; text-shadow: 0 .2cqw 0 #000; }
+  .bar { display: inline-block; width: 14cqw; height: 1.3cqw; background: #0009; border: .2cqw solid #e8dfc0; vertical-align: middle; }
+  .bar i { display: block; height: 100%; width: 0; background: #48b8ff; }
+  /* marks at charge levels 1 and 2 */
+  #chargeBar { position: relative; }
+  #chargeBar::before, #chargeBar::after { content: ''; position: absolute; top: 0; bottom: 0; width: .2cqw; background: #e8dfc0; left: 27%; }
+  #chargeBar::after { left: 57.7%; }
+  #bossBox { position: absolute; bottom: 2cqw; left: 20cqw; right: 20cqw; font-size: 1.8cqw; text-align: center; }
+  #bossBox .bar { width: 100%; box-sizing: border-box; } #bossBox i { background: #ff7a2f; }
+  #msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; background: #000a10c0; font-size: 2.2cqw; line-height: 1.7; white-space: pre-line; }
+  #msg b { font-size: 6cqw; line-height: 1.3; color: #ffb347; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud"><span id="hp"></span><span>CHARGE <span class="bar" id="chargeBar"><i id="charge"></i></span></span><span id="gems"></span></div>
+  <div id="bossBox" hidden><span id="bossName">GUARDIAN MECH</span><br><span class="bar"><i id="bossHp"></i></span></div>
+  <div id="msg"></div>
+</div>
+<script src="lib/phaser.min.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
