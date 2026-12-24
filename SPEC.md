@@ -16,7 +16,7 @@ Movement is cheap to change at any time. Change the hero or level structure befo
 
 ## Technical setup
 
-> **Prototype note:** the build in `game/` is deliberately simpler than this spec. It uses plain JavaScript with no build step, the level is a list of coordinates in `game.js`, the world is one screen tall, the boss arena is four screens wide, the boss has 80 health, the gun has three charge levels, and enemies chase the player when near.
+> **Prototype note:** the build in `game/` has grown past this spec. It uses plain JavaScript with no build step and has six levels (`levels.js`), each with more enemies, and more enemy health, speed and damage. Rooms have five or more layers and lead up, down or across. The hero can dash, wall-slide and wall-jump. They start with a blaster, get a lightsaber from the level 1 Guardian, and nothing can hit them during a dash. The gun reloads for 0.5 seconds; saber combos are 3 to 8 swings with a 4 second reset, for the player and for enemies. Mechs drop health, speed and weapon upgrades that carry over between levels, and each boss except the last gives two weapon upgrades of the player's choice. Bosses in levels 2, 4, 5 and 6 fight like the player; saber strikes are blocked by swinging at the same time. Food heals 1 health and can be carried (up to half of max health), and dying returns the player to the last checkpoint in the state they reached it. A map sits in the top right corner and music is generated in `music.js`.
 
 - Phaser 3, TypeScript, Vite, Arcade Physics. Level built in Tiled and exported as JSON.
 - 320x176 game view (matches the 176 px tall backgrounds), integer scaling, `pixelArt: true`.
@@ -48,7 +48,7 @@ Paths are relative to `Legacy Collection/Assets/`. All are CC0.
 - The marine has no hurt frames: use a white flash and knockback.
 - The mech has no attack frames: pause and flash it before each attack.
 - There is no art for the gate, checkpoints or HUD: build these from tiles and simple shapes.
-- No audio was found in the collection: sound is out of scope unless you add some.
+- No audio was found in the collection, so the music is made in code. There are no sound effects.
 
 ---
 

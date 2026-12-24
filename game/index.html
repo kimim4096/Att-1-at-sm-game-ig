@@ -8,13 +8,22 @@
   #wrap { position: relative; width: min(100vw, calc(100vh * 320 / 176)); aspect-ratio: 320 / 176; container-type: inline-size;
           font-family: Menlo, Consolas, monospace; color: #e8dfc0; }
   canvas { width: 100% !important; height: 100% !important; image-rendering: pixelated; display: block; }
-  #hud { position: absolute; inset: 1.5cqw 2cqw auto; display: flex; justify-content: space-between; font-size: 2cqw; text-shadow: 0 .2cqw 0 #000; }
+  #hud { position: absolute; inset: 1.5cqw 35cqw auto 2cqw; white-space: nowrap; display: flex; justify-content: space-between; font-size: 2cqw; text-shadow: 0 .2cqw 0 #000; }
   .bar { display: inline-block; width: 14cqw; height: 1.3cqw; background: #0009; border: .2cqw solid #e8dfc0; vertical-align: middle; }
   .bar i { display: block; height: 100%; width: 0; background: #48b8ff; }
+  .bar #hpBar { background: #5fe08a; } .bar:has(#hpBar) { width: 9cqw; }
   /* marks at charge levels 1 and 2 */
   #chargeBar { position: relative; }
   #chargeBar::before, #chargeBar::after { content: ''; position: absolute; top: 0; bottom: 0; width: .2cqw; background: #e8dfc0; left: 27%; }
   #chargeBar::after { left: 57.7%; }
+  #weapon { position: absolute; top: 4.5cqw; left: 2cqw; font-size: 2cqw; text-shadow: 0 .2cqw 0 #000; }
+  #food { position: absolute; top: 7.4cqw; left: 2cqw; font-size: 2cqw; white-space: pre; text-shadow: 0 .2cqw 0 #000; }
+  #combo { letter-spacing: .35cqw; }
+  #ammo { white-space: pre; margin-right: 1cqw; }
+  #toast { position: absolute; top: 24%; left: 0; right: 0; text-align: center; white-space: pre-line; font-size: 2.4cqw; line-height: 1.5; color: #ffb347; text-shadow: 0 .2cqw 0 #000, 0 0 1cqw #000; pointer-events: none; }
+  #mapBox { position: absolute; top: 1cqw; right: 1cqw; width: 32cqw; font-size: 1.3cqw; text-align: right; text-shadow: 0 .2cqw 0 #000; }
+  #mapBox canvas { height: auto !important; box-sizing: border-box; background: #000a10b0; border: .15cqw solid #e8dfc080; image-rendering: auto; }
+  #mapBox b { color: #48b8ff; } #mapBox b + b { color: #ff5a3c; } #mapBox b + b + b { color: #ffb347; } #mapBox b + b + b + b { color: #5fe08a; }
   #bossBox { position: absolute; bottom: 2cqw; left: 20cqw; right: 20cqw; font-size: 1.8cqw; text-align: center; }
   #bossBox .bar { width: 100%; box-sizing: border-box; } #bossBox i { background: #ff7a2f; }
   #msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; background: #000a10c0; font-size: 2.2cqw; line-height: 1.7; white-space: pre-line; }
@@ -24,11 +33,17 @@
 </head>
 <body>
 <div id="wrap">
-  <div id="hud"><span id="hp"></span><span>CHARGE <span class="bar" id="chargeBar"><i id="charge"></i></span></span><span id="gems"></span></div>
+  <div id="hud"><span>HP <span class="bar"><i id="hpBar"></i></span> <span id="hpText"></span></span><span id="time"></span><span id="gems"></span></div>
+  <div id="weapon"><span id="ammo"></span> <span id="combo"></span><span id="chargeBox">CHARGE <span class="bar" id="chargeBar"><i id="charge"></i></span></span></div>
+  <div id="food"></div>
+  <div id="toast"></div>
+  <div id="mapBox"><canvas id="map"></canvas><br><span id="muted" hidden>MUSIC OFF (M) </span><b>&#9679; you</b> <b>&#9670; boss</b> <b>&#9646; gate</b> <b>&#9642; gem</b></div>
   <div id="bossBox" hidden><span id="bossName">GUARDIAN MECH</span><br><span class="bar"><i id="bossHp"></i></span></div>
   <div id="msg"></div>
 </div>
 <script src="lib/phaser.min.js"></script>
+<script src="music.js"></script>
+<script src="levels.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

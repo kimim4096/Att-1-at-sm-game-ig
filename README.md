@@ -1,6 +1,6 @@
 # Derelict
 
-A small 2D action platformer prototype built with Phaser 3. Collect 20 gems to open the gate, then destroy the Guardian mech.
+A small 2D action platformer prototype built with Phaser 3. Fight through six levels, each harder and more crowded than the last, built from rooms with five to seven floors that lead up, down and across: collect gems to open the gate, then beat the boss. Some bosses are mechs; others fight like you, with a lightsaber, a gun or both. Swing your saber just as an enemy's saber lands to block it. Saber bosses block 75% of shots. Mechs drop upgrades: health, speed, and gun and saber upgrades. You start with a blaster, and the level 1 Guardian drops a lightsaber. Food heals 1 health. At full health you carry it instead, up to half your maximum health, and eat it later with E. Dying sends you back to the last checkpoint with exactly the health, food, gems and upgrades you had there. Outside each boss gate is as much food as you can carry. Nothing can hit you while you dash. A lightsaber combo is 3 swings, growing to 8 as you upgrade it, and takes 4 seconds to reset; blocking gives the swing back. Enemies with lightsabers have combos too. Lightsabers do more than five times the damage of a normal blaster shot. Each boss except the last gives two weapon upgrades of your choice.
 
 ## Play
 
@@ -10,10 +10,16 @@ Download the repository and open `game/index.html` in Chrome. There is nothing t
 |---|---|
 | Move / crouch | Arrow keys or A/D / Down or S |
 | Jump (hold to go higher) | Space, Up or W |
-| Shoot (hold to charge) | J or X |
+| Wall-slide / wall-jump | Hold toward a wall / Jump |
+| Dash | Shift or K |
+| Drop through a platform | Down + Jump |
+| Attack (hold to charge a gun) | J or X |
+| Switch between gun and saber | Q |
+| Eat carried food | E |
 | Pause | Esc |
+| Music on/off | M |
 
-Speed, jump, damage and boss settings are at the top of `game/game.js`. The original design is in `SPEC.md`.
+Speed, jump, dash and weapon settings are at the top of `game/game.js`. Levels and their difficulty are in `game/levels.js`. The original design is in `SPEC.md`.
 
 ## Credits
 
