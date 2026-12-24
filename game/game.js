@@ -6,12 +6,13 @@ const CFG = {
   dashSpeed: 420, dashTime: 170, dashCooldown: 1000,
   wallSlide: 70, wallJumpX: 200, wallLock: 150, // wallLock: ms before you can steer again after a wall-jump
   shotSpeed: 280, gunReload: 500, // ms after every shot
-  comboReset: 4000, // ms without swinging until a saber combo is full again, for the player and for enemies
+  comboReset: 4000, // ms without swinging until a saber combo is full again, for the player and for ordinary enemies
   attackBuffer: 150, // ms an attack press can come early and still count
   blastScale: 0.7, // charged shots stay this size at every level
   maxHold: 2000, // ms a full charge can be held before it fires by itself
   chargeLevels: [{ ms: 700, times: 3 }, { ms: 1500, times: 6 }, { ms: 2600, times: 11 }], // times: damage multiplier
   aggro: 140, loseAggro: 230, leash: 300, // px at which enemies start and stop chasing
+  foodBack: 30000, // ms until eaten food grows back
   health: 5, maxHealth: 40, invuln: 1000,
   speedBoost: 0.05, maxSpeedBoosts: 8, // each speed upgrade adds 5% running speed
 };
@@ -26,6 +27,8 @@ const SABERS = [ // name, color, slash picture
 const MAX_WEAPON = 18;
 const weaponName = (kind, n) => (kind === 'gun' ? GUNS[Math.floor(n / 3)] : SABERS[Math.floor(n / 3)][0]) + '+'.repeat(n % 3);
 const DROPS = ['weapon', 'health', 'health', 'weapon', 'health', 'speed']; // mechs drop these in turn. Weapons alternate: gun, saber
+const BOSS = { pace: 1.35, comboReset: 2500, stun: 3000 }; // pace: how much faster bosses warn, attack and recover; ms a saber boss rests after a combo; ms it is stunned when you block a whole combo
+const PARRY = [0, 0.2, 0, 0, 0.35, 0.35]; // by level: chance a saber boss that is ready blocks your swing
 const BLOCK = { shots: 0.75, early: 170, late: 130 }; // chance a saber boss blocks a shot; ms around its strike in which your swing blocks it
 
 // Swings in one saber combo: the player starts at 3 and gets one more with every new saber (every third upgrade), up to 8
@@ -41,6 +44,8 @@ const TYPES = {
   knight: { hp: 26, w: 18, h: 34, floorGap: 24, speed: 40, chase: 95, facesLeft: false },
   biped:  { hp: 14, w: 34, h: 50, floorGap: 32, speed: 22, chase: 48, facesLeft: false },
 };
+
+const FLYER = { hw: 11, hh: 10, cell: 8, size: 100 }; // half width and height for bumping into things; squares of the map they find their way with
 
 const $ = id => document.getElementById(id);
 const showMsg = html => { $('msg').hidden = !html; $('msg').innerHTML = html || ''; };
@@ -84,7 +89,7 @@ class Game extends Phaser.Scene {
     this.buildPlatforms(); this.buildWalls();
     this.buildGate();
     this.gemGroup = this.physics.add.group({ allowGravity: false });
-    this.gemsTaken = new Set(); this.foodTaken = new Set(); this.pile = 0;
+    this.gemsTaken = new Set(); this.foodTaken = new Set(); this.foodDue = []; this.pile = 0;
     this.spawnGems();
 
     // Checkpoint flags turn blue once reached
@@ -110,7 +115,10 @@ class Game extends Phaser.Scene {
 
     // Landing is checked after every physics step, so it is the same at any frame rate
     if (this.landStep) this.physics.world.off('worldstep', this.landStep);
-    this.landStep = () => { this.collideWalls(p.body); this.landOnPlatforms(p.body); };
+    this.landStep = () => {
+      this.collideWalls(p.body); this.landOnPlatforms(p.body);
+      this.keepFlyersOut();
+    };
     this.physics.world.on('worldstep', this.landStep);
     this.physics.add.collider(p, this.gate);
     this.physics.add.overlap(p, this.gemGroup, (_, g) => {
@@ -118,10 +126,10 @@ class Game extends Phaser.Scene {
     });
     this.physics.add.overlap(p, this.foodGroup, (_, f) => { // eaten if hurt, carried if healthy, left alone if the bag is full
       if (this.state !== 'play') return;
-      if (this.hp < this.maxHp()) this.hp++;
+      if (this.hp < this.maxHp()) this.hp = Math.min(this.maxHp(), this.hp + this.foodHeal());
       else if (this.up.food < this.maxFood()) this.up.food++;
       else return;
-      this.fx('hit', f.x, f.y); this.foodTaken.add(f.id); f.destroy();
+      this.fx('hit', f.x, f.y); this.foodTaken.add(f.id); this.foodDue.push([f.id, this.now + CFG.foodBack]); f.destroy();
     });
     this.physics.add.overlap(this.shots, this.enemies, (s, e) => this.hitEnemy(s, e));
     this.physics.add.overlap(p, this.enemies, (_, e) => {
@@ -151,7 +159,7 @@ class Game extends Phaser.Scene {
       pick: [keys(K.ONE, K.NUMPAD_ONE), keys(K.TWO, K.NUMPAD_TWO)],
     };
     if (this.levelNo) { this.state = 'play'; this.announceLevel(); }
-    else showMsg('<b>DERELICT</b>\nCollect gems to open the gate, then beat the boss.\nSmaller mechs drop upgrades. Food heals 1 health, and you can carry some.\nIf you die, you go back to the last checkpoint, as you were then.\n\n' +
+    else showMsg('<b>DERELICT</b>\nCollect gems to open the gate, then beat the boss.\nSmaller mechs drop upgrades. Food heals you, and you can carry some.\nIf you die, you go back to the last checkpoint, as you were then.\n\n' +
       'Move: Arrows or A/D\nJump: Space, Up or W (also off walls)\nDash: Shift or K\nAttack: J or X, Eat food: E\n' +
       'Drop through a platform: Down + Jump\nPause: Esc, Music: M\nPress Enter to start');
   }
@@ -311,7 +319,7 @@ class Game extends Phaser.Scene {
     this.invulnUntil = 0; this.stunUntil = 0; this.coyoteUntil = 0; this.bufferUntil = 0;
     this.nextShot = 0; this.chargeStart = null; this.gunBuffer = 0; this.fireLock = false; this.shootPose = 0; this.landUntil = 0; this.wasGrounded = true;
     this.standingOn = null; this.prevBottom = cy; this.dropUntil = 0; this.dropFrom = null; this.jumpAt = -999;
-    this.dashUntil = 0; this.dashReady = 0; this.airDash = true; this.wallDir = 0; this.wallAt = -999; this.wallLockUntil = 0; this.swingBuffer = 0; this.combo = 0; this.swingsUsed = 0;
+    this.lastDeck = null; this.chaseMap = null; this.dashUntil = 0; this.dashReady = 0; this.airDash = true; this.wallDir = 0; this.wallAt = -999; this.wallLockUntil = 0; this.swingBuffer = 0; this.combo = 0; this.swingsUsed = 0;
   }
 
   // ---------- Upgrades ----------
@@ -323,6 +331,7 @@ class Game extends Phaser.Scene {
   }
   maxHp() { return Math.min(CFG.maxHealth, CFG.health + this.up.health); }
   maxFood() { return Math.floor(this.maxHp() / 2); } // how much food can be carried
+  foodHeal() { return 1 + Math.floor(this.levelNo / 2); } // 1 in levels 1 and 2, 2 in levels 3 and 4, 3 in levels 5 and 6
   runSpeed() { return CFG.run * (1 + CFG.speedBoost * this.up.speed); }
   anim(key) { this.player.play((this.weapon().gun ? '' : 'saber-') + key, true); }
   frame(n) { this.player.anims.stop(); this.player.setTexture(this.weapon().gun ? 'marine' : 'marine-saber', n); }
@@ -380,19 +389,32 @@ class Game extends Phaser.Scene {
 
   // Food around the level, plus the pile outside the boss gate
   spawnFood() {
-    const add = (id, x, y, look) => { if (!this.foodTaken.has(id)) this.foodGroup.create(x, y, 'food-' + look % 3).setDepth(3).id = id; };
-    FOOD.forEach(([x, surface], i) => add(i, x, surface - 9, i));
+    FOOD.forEach((_, i) => this.addFood(i));
     const n = this.pile; this.pile = 0;
     this.stockPile(n);
   }
 
-  // The pile holds as much food as the player can carry: rows of ten, stacked up
-  stockPile(size) {
-    for (; this.pile < size; this.pile++) {
-      const n = this.pile, id = 'pile' + n;
-      if (!this.foodTaken.has(id)) this.foodGroup.create(GATE_X - 270 + n % 10 * 22, GATE_Y - 9 - Math.floor(n / 10) * 15, 'food-' + n % 3).setDepth(3).id = id;
+  addFood(id) {
+    if (this.foodTaken.has(id)) return;
+    let x, y, look = id;
+    if (typeof id === 'number') { x = FOOD[id][0]; y = FOOD[id][1] - 9; }
+    else { look = +id.slice(4); x = GATE_X - 270 + look % 10 * 22; y = GATE_Y - 9 - Math.floor(look / 10) * 15; }
+    const f = this.foodGroup.create(x, y, 'food-' + look % 3).setDepth(3);
+    f.id = id; return f;
+  }
+
+  // Eaten food comes back after a while
+  regrowFood() {
+    while (this.foodDue.length && this.now >= this.foodDue[0][1]) {
+      const [id] = this.foodDue.shift();
+      this.foodTaken.delete(id);
+      const f = this.addFood(id);
+      this.fx('hit', f.x, f.y);
     }
   }
+
+  // The pile holds as much food as the player can carry: rows of ten, stacked up
+  stockPile(size) { for (; this.pile < size; this.pile++) this.addFood('pile' + this.pile); }
 
   // Remembers the player's exact state. Dying brings all of it back.
   savePoint() {
@@ -405,7 +427,7 @@ class Game extends Phaser.Scene {
   loadPoint() {
     const s = this.saved;
     this.up = { ...s.up }; this.gems = s.gems; this.pile = s.pile;
-    this.gemsTaken = new Set(s.gemsTaken); this.foodTaken = new Set(s.foodTaken); this.dropped = new Set(s.dropped);
+    this.gemsTaken = new Set(s.gemsTaken); this.foodTaken = new Set(s.foodTaken); this.foodDue = [...s.foodTaken].map(id => [id, this.now + CFG.foodBack]); this.dropped = new Set(s.dropped);
     this.gemGroup.getChildren().forEach(g => this.tweens.killTweensOf(g));
     this.gemGroup.clear(true, true); this.spawnGems();
     this.foodGroup.clear(true, true); this.spawnFood();
@@ -425,7 +447,7 @@ class Game extends Phaser.Scene {
     this.state = 'play';
   }
 
-  hurt(fromX, damage = LEVEL.damage) {
+  hurt(fromX, damage = this.bossActive ? LEVEL.bossDamage : LEVEL.damage) {
     if (this.state !== 'play' || this.now < this.invulnUntil || this.now < this.dashUntil) return false; // nothing can hit you mid-dash
     this.hp = Math.max(0, this.hp - damage); this.dashUntil = 0;
     this.invulnUntil = this.now + CFG.invuln; this.stunUntil = this.now + 180; this.chargeStart = null; this.wallLockUntil = 0;
@@ -511,7 +533,7 @@ class Game extends Phaser.Scene {
     if (pressed('eat')) {
       if (!this.up.food) this.toast('NO FOOD', 1000);
       else if (this.hp >= this.maxHp()) this.toast('HEALTH IS FULL', 1000);
-      else { this.up.food--; this.hp++; this.fx('hit', this.player.x, this.player.y); }
+      else { this.up.food--; this.hp = Math.min(this.maxHp(), this.hp + this.foodHeal()); this.fx('hit', this.player.x, this.player.y); }
     }
     if (pressed('swap') && this.hasSaber) { this.useGun = !this.useGun; this.chargeStart = null; this.toast(this.weapon().name, 1200); }
     const face = p.flipX ? -1 : 1, gx = p.x + face * 22, gy = p.y + (crouch ? 7 : -2);
@@ -606,6 +628,10 @@ class Game extends Phaser.Scene {
     this.enemies.getChildren().slice().forEach(e => {
       if (s.hit.has(e) || !touches(e)) return;
       s.hit.add(e);
+      if (e.duelist && e.saber && e.mode === 'stalk' && Math.random() < PARRY[this.levelNo]) { // the boss blocks too
+        this.fx('hit', (e.x + p.x) / 2, e.y - 4); this.fx('swing1-' + LEVEL.boss.slash, e.x + e.dir * 20, e.y).setFlipX(e.dir < 0);
+        return;
+      }
       e.pushDir = Math.sign(e.x - p.x) || s.face;
       this.damage(e, s.spin ? Math.ceil(w.damage * 1.5) : w.damage, (e.x + p.x) / 2 + s.face * 8, e.body.center.y);
     });
@@ -660,6 +686,88 @@ class Game extends Phaser.Scene {
       }
     }
     this.prevBottom = b.bottom;
+    if (this.standingOn && !this.standingOn[3]) this.lastDeck = this.standingOn; // where enemies jump to
+  }
+
+  // What flyers can't pass: walls, floors and the closed gate, as [x, y, width, height]
+  flyerSolids() {
+    if (this.solidsFor !== LEVEL) { this.solidsFor = LEVEL; this.solids = [...WALLS, ...LEVEL.platforms.map(([x, y, w]) => [x, y, w, 20])]; }
+    return this.gate.body.enable ? [...this.solids, [GATE_X - 6, GATE_Y - 400, 12, 400]] : this.solids;
+  }
+
+  // Flyers bump into things with the middle of their body, so their wings fit through narrow openings
+  keepFlyersOut() {
+    const solids = this.flyerSolids(), { hw, hh } = FLYER;
+    this.enemies.getChildren().forEach(e => {
+      if (e.type !== 'flyer' || !e.active) return;
+      const b = e.body;
+      for (const [x, y, w, h] of solids) {
+        const left = b.center.x + hw - x, right = x + w - b.center.x + hw, up = b.center.y + hh - y, down = y + h - b.center.y + hh, least = Math.min(left, right, up, down);
+        if (least <= 0) continue;
+        if (least === left || least === right) {
+          const side = least === left ? 1 : -1; // which way it was flying when it hit
+          b.position.x += side > 0 ? -left : right; e.bumped = side;
+          if (b.velocity.x * side > 0) b.velocity.x = 0;
+        } else {
+          b.position.y += least === up ? -up : down;
+          if (b.velocity.y * (least === up ? 1 : -1) > 0) b.velocity.y = 0;
+        }
+        b.updateCenter();
+      }
+    });
+  }
+
+  // A map of the area around a point: how many steps each small square is from it, going around walls and floors
+  flightMap(tx, ty) {
+    const { cell, size, hw, hh } = FLYER, x0 = tx - size * cell / 2, y0 = ty - size * cell / 2, steps = new Int16Array(size * size).fill(-1); // -1: can't be reached, -2: solid
+    const span = (from, to) => [Math.max(0, Math.ceil(from / cell - 0.5)), Math.min(size - 1, Math.floor(to / cell - 0.5))];
+    this.flyerSolids().forEach(([x, y, w, h]) => {
+      const [i0, i1] = span(x - hw + 0.5 - x0, x + w + hw - 0.5 - x0), [j0, j1] = span(y - hh + 0.5 - y0, y + h + hh - 0.5 - y0);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) steps[j * size + i] = -2;
+    });
+    const map = { x0, y0, steps }, start = this.freeCell(map, tx, ty);
+    if (start < 0) return map;
+    const queue = [start]; steps[start] = 0;
+    for (let q = 0; q < queue.length; q++) {
+      const c = queue[q], i = c % size;
+      [i > 0 && c - 1, i < size - 1 && c + 1, c - size, c + size].forEach(n => {
+        if (n !== false && n >= 0 && n < size * size && steps[n] === -1) { steps[n] = steps[c] + 1; queue.push(n); }
+      });
+    }
+    return map;
+  }
+
+  // The open square closest to a point, or -1
+  freeCell({ x0, y0, steps }, x, y) {
+    const { cell, size } = FLYER, ci = Math.floor((x - x0) / cell), cj = Math.floor((y - y0) / cell);
+    let best = -1, least = 99;
+    for (let j = cj - 3; j <= cj + 3; j++) for (let i = ci - 3; i <= ci + 3; i++) {
+      const d = Math.hypot(i - ci, j - cj);
+      if (i >= 0 && j >= 0 && i < size && j < size && d < least && steps[j * size + i] !== -2) { best = j * size + i; least = d; }
+    }
+    return best;
+  }
+
+  // Where to fly now to reach the point the map was made for: as far along the way as there is a clear line
+  wayAlong(e, map, tx, ty) {
+    const { cell, size } = FLYER, { x0, y0, steps } = map, ex = e.body.center.x, ey = e.body.center.y;
+    const clear = (x, y) => {
+      const n = Math.ceil(Math.hypot(x - ex, y - ey) / 4);
+      for (let k = 1; k <= n; k++) {
+        const i = Math.floor((ex + (x - ex) * k / n - x0) / cell), j = Math.floor((ey + (y - ey) * k / n - y0) / cell);
+        if (i < 0 || j < 0 || i >= size || j >= size || steps[j * size + i] === -2) return false;
+      }
+      return true;
+    };
+    if (clear(tx, ty)) return [tx, ty];
+    let c = this.freeCell(map, ex, ey), to = null;
+    if (c < 0 || steps[c] <= 0) return [tx, ty]; // right next to it, or no way there
+    for (let k = 0; k < 40 && steps[c] > 0; k++) {
+      c = [c - 1, c + 1, c - size, c + size].find(n => steps[n] === steps[c] - 1);
+      const x = x0 + (c % size + 0.5) * cell, y = y0 + (Math.floor(c / size) + 0.5) * cell;
+      if (!to || clear(x, y)) to = [x, y]; else break;
+    }
+    return to;
   }
 
   // Walls block from the sides and below. wallDir says which side the player is touching (-1, 0 or 1).
@@ -707,17 +815,87 @@ class Game extends Phaser.Scene {
       const t = TYPES[type];
       const e = this.enemies.create(x, type === 'flyer' ? surface : surface - t.floorGap, type).play(type).setDepth(4);
       e.body.setSize(t.w, t.h, false).setOffset((e.width - t.w) / 2, type === 'flyer' ? 20 : e.height - t.h);
-      // Ground enemies chase only as far as the edges of the deck they stand on
-      const [gx, , gw] = PLATFORMS.find(([px, py, w]) => py === surface && x >= px && x <= px + w) || [0, 0, 0];
-      let minX = gx + 18, maxX = gx + gw - 18;
-      WALLS.forEach(([wx, wy, ww, wh]) => { // or up to a wall in the way
-        if (wy >= surface || wy + wh < surface - t.h) return;
-        if (wx > x) maxX = Math.min(maxX, wx - 18); else minX = Math.max(minX, wx + ww + 18);
-      });
-      if (id < 0) minX = Math.max(minX, ARENA_L + 20); // called in by a Guardian
       const hp = Math.round(t.hp * LEVEL.health);
-      Object.assign(e, { minX, maxX, id, chasing: false, type, hp, maxHp: hp, homeX: x, homeY: surface, range, dir: -1, mode: 'move', until: this.now + 1500, phase: x });
+      Object.assign(e, { id, chasing: false, type, hp, maxHp: hp, homeX: x, homeY: surface, range, dir: -1, mode: 'move', until: this.now + 1500, phase: x, hopAt: 0 });
+      if (type !== 'flyer') this.standOn(e, PLATFORMS.find(([px, py, w]) => py === surface && x >= px && x <= px + w));
     return e;
+  }
+
+  // Ground enemies walk only as far as the edges of the deck they stand on, or up to a wall in the way. They jump to get further.
+  standOn(e, deck) {
+    const [gx, y, gw] = deck || [0, 0, 0];
+    e.deck = deck; e.homeY = y; e.homeX = e.x; e.minX = gx + 18; e.maxX = gx + gw - 18;
+    WALLS.forEach(([wx, wy, ww, wh]) => {
+      if (wy >= y || wy + wh < y - TYPES[e.type].h) return;
+      if (wx > e.x) e.maxX = Math.min(e.maxX, wx - 18); else e.minX = Math.max(e.minX, wx + ww + 18);
+    });
+    if (e.id < 0) e.minX = Math.max(e.minX, ARENA_L + 20); // called in by a Guardian
+  }
+
+  // Nobody shoots or jumps at a player waiting at the last checkpoint, unless the player attacked in the last 3 seconds
+  atCheckpoint() {
+    const p = this.player, [cx, cy] = CHECKPOINTS[this.checkpoint], attacked = Math.max(this.lastSwingAt, this.nextShot - CFG.gunReload);
+    return Math.abs(p.x - cx) < 60 && Math.abs(p.body.bottom - cy) < 20 && this.now - attacked > 3000;
+  }
+
+  // Looks for a deck closer to the player and gets ready to jump there. Bugs also pounce along their own deck.
+  tryHop(e) {
+    const p = this.player, goal = this.lastDeck, feet = e.homeY, now = this.now;
+    if (!goal || !this.standingOn || now < e.hopAt) return;
+    e.hopAt = now + 300; // think again soon
+    if (this.atCheckpoint()) return;
+    const dx = p.x - e.x, near = (x, y) => Math.abs(p.x - x) + 2 * Math.abs(goal[1] - y);
+    if (goal === e.deck) {
+      const x = Phaser.Math.Clamp(e.x + Math.sign(dx) * 105, e.minX, e.maxX);
+      if (e.type === 'walker' && Math.abs(dx) > 65 && Math.abs(dx) < 130 && Math.abs(x - e.x) > 50 && Math.random() < 0.3) this.startHop(e, x, e.deck);
+      return;
+    }
+    // At most two at a time leave their own deck to hunt the player
+    if (!e.hunting && this.enemies.getChildren().filter(o => o.hunting && o.active && Math.hypot(o.x - p.x, o.y - p.y) < CFG.loseAggro).length >= 2) return;
+    let best = null, score = near(e.x, feet) - 30;
+    PLATFORMS.forEach(q => {
+      const [x, y, w, solid] = q, up = feet - y;
+      if (solid || q === e.deck || w < 96 || up > 100 || up < -200 || (e.id < 0 ? x < ARENA_L - 400 : x + w > GATE_X)) return;
+      let to = Phaser.Math.Clamp(Phaser.Math.Clamp(p.x, e.x - 130, e.x + 130), x + 18, x + w - 18);
+      if (q === goal && Math.abs(to - p.x) < 44) { // lands beside the player, not on top
+        const beside = [p.x - 44, p.x + 44].filter(v => v > x + 18 && v < x + w - 18).sort((a, b) => Math.abs(a - e.x) - Math.abs(b - e.x))[0];
+        if (beside === undefined) return;
+        to = beside;
+      }
+      if (Math.abs(to - e.x) > 150 || e.id < 0 && to < ARENA_L + 20 || near(to, y) >= score || !this.hopClear(e, to, y)) return;
+      best = [to, q]; score = near(to, y);
+    });
+    if (best) { e.hunting = true; this.startHop(e, ...best); }
+  }
+
+  // The arc of a jump: rises a little above the higher of the two decks
+  hopArc(e, y) {
+    const up = e.homeY - y, high = Math.max(up, 0) + 26, rise = Math.sqrt(2 * high / CFG.gravity);
+    return { v: rise * CFG.gravity, time: rise + Math.sqrt(2 * (high - up) / CFG.gravity) };
+  }
+
+  hopClear(e, x, y) {
+    const { v, time } = this.hopArc(e, y), { w, h } = TYPES[e.type];
+    for (let i = 0; i <= 10; i++) {
+      const s = time * i / 10, cx = Phaser.Math.Linear(e.x, x, i / 10), feet = e.homeY - v * s + CFG.gravity * s * s / 2;
+      if (WALLS.some(([wx, wy, ww, wh]) => cx + w / 2 > wx && cx - w / 2 < wx + ww && feet > wy + 1 && feet - h < wy + wh)) return false;
+    }
+    return true;
+  }
+
+  startHop(e, x, deck) {
+    e.dir = Math.sign(x - e.x) || e.dir; e.setVelocity(0, 0);
+    e.hop = { from: e.x, x, deck, y: e.homeY, at: this.now + 280, ...this.hopArc(e, deck[1]) }; // crouches and blinks first
+  }
+
+  updateHop(e) {
+    const { from, x, deck, y, at, v, time } = e.hop, s = Math.min(time, (this.now - at) / 1000), gap = TYPES[e.type].floorGap;
+    e.setVelocity(0, 0);
+    if (s < 0) { e.setAlpha(Math.floor(this.now / 60) % 2 ? 0.5 : 1); return; }
+    e.setPosition(Phaser.Math.Linear(from, x, s / time), y - gap - v * s + CFG.gravity * s * s / 2);
+    if (s < time) return;
+    e.y = deck[1] - gap; e.hop = null; this.standOn(e, deck);
+    e.hopAt = this.now + 900 / LEVEL.speed; e.until = Math.max(e.until, this.now + 250);
   }
 
   hitEnemy(s, e) {
@@ -750,6 +928,7 @@ class Game extends Phaser.Scene {
       const base = TYPES[e.type], dx = p.x - e.x;
       const t = { ...base, speed: base.speed * LEVEL.speed, chase: base.chase * LEVEL.speed };
       e.setAlpha(now < (e.flashUntil || 0) ? 0.4 : 1);
+      if (e.hop) { this.updateHop(e); return void e.setFlipX(t.facesLeft ? e.dir > 0 : e.dir < 0); }
       if (e.type !== 'flyer' && Math.abs(dx) > 400) return void e.setVelocity(0, 0);
 
       const dist = Phaser.Math.Distance.Between(e.x, e.y, p.x, p.y);
@@ -787,12 +966,15 @@ class Game extends Phaser.Scene {
       } else if (e.type === 'biped' && e.mode === 'aim') {
         e.setVelocityX(0).setAlpha(Math.floor(now / 80) % 2 ? 0.5 : 1);
         if (now > e.until) {
-          this.enemyShot(e.x + e.dir * 28, e.y - 8, e.dir > 0 ? 0 : Math.PI);
+          const x = e.x + e.dir * 28, y = e.y - 8, tilt = Phaser.Math.Clamp(Math.atan2(p.y - y, Math.max(1, (p.x - x) * e.dir)), -0.7, 0.7); // aims at the player, up to 40 degrees up or down
+          this.enemyShot(x, y, e.dir > 0 ? tilt : Math.PI - tilt);
           e.mode = 'move'; e.until = now + 1800 / LEVEL.speed;
         }
       } else {
-        // Chase when the player is near and at about the same height
-        e.chasing = this.state === 'play' && Math.abs(p.y - e.y) < 70 && dist < (e.chasing ? CFG.loseAggro : CFG.aggro);
+        // Chase when the player is near, jumping between decks if needed
+        e.chasing = this.state === 'play' && dist < (e.chasing ? CFG.loseAggro : CFG.aggro);
+        if (e.chasing) this.tryHop(e);
+        if (e.hop) return;
         if (e.chasing) {
           if (Math.abs(dx) > 6) e.dir = Math.sign(dx);
           const atEdge = e.dir < 0 ? e.x <= e.minX : e.x >= e.maxX;
@@ -809,7 +991,7 @@ class Game extends Phaser.Scene {
             }
           }
         }
-        if (e.type === 'biped' && now > e.until && Math.abs(dx) < 200 && Math.abs(p.y - e.y) < 70) {
+        if (e.type === 'biped' && now > e.until && Math.abs(dx) < 200 && Math.abs(p.y - e.y) < 70 && !this.atCheckpoint()) {
           e.mode = 'aim'; e.until = now + 550; e.dir = Math.sign(dx) || 1;
         }
       }
@@ -834,7 +1016,18 @@ class Game extends Phaser.Scene {
     if (e.mode === 'chase') { tx = p.x; ty = p.y; }
     else if (e.mode === 'home') { tx = e.homeX; ty = e.homeY; }
     else { tx = e.x + e.awayX * 100; ty = e.y - 70; }
-    const a = Math.atan2(ty - e.y, tx - e.x), k = Math.min(1, this.dt * 4);
+    let turn = 4;
+    if (e.mode === 'chase' || e.mode === 'home') {
+      let map;
+      if (e.mode === 'home') map = e.homeMap = e.homeMap || this.flightMap(tx, ty);
+      else { // one map to the player, shared by all flyers
+        if (!this.chaseMap || now >= this.chaseMapUntil) { this.chaseMap = this.flightMap(tx, ty); this.chaseMapUntil = now + 150; }
+        map = this.chaseMap;
+      }
+      const to = this.wayAlong(e, map, tx, ty);
+      if (to[0] !== tx || to[1] !== ty) { [tx, ty] = to; turn = 10; } // sharper turns through openings
+    }
+    const a = Math.atan2(ty - e.body.center.y, tx - e.x), k = Math.min(1, this.dt * turn);
     let vx = Math.cos(a) * speed, vy = Math.sin(a) * speed;
     this.enemies.getChildren().forEach(o => { // keep flyers from stacking on each other
       const d = o === e || o.type !== 'flyer' ? 99 : Phaser.Math.Distance.Between(e.x, e.y, o.x, o.y);
@@ -851,8 +1044,9 @@ class Game extends Phaser.Scene {
 
   patrol(e, speed) {
     const ground = e.type !== 'flyer';
-    if (e.x < e.homeX - e.range || ground && e.x < e.minX) e.dir = 1;
-    if (e.x > e.homeX + e.range || ground && e.x > e.maxX) e.dir = -1;
+    if (e.bumped) { e.dir = -e.bumped; e.bumped = 0; } // turn around at a wall
+    else if (e.x < e.homeX - e.range || ground && e.x < e.minX) e.dir = 1;
+    else if (e.x > e.homeX + e.range || ground && e.x > e.maxX) e.dir = -1;
     e.setVelocityX(e.dir * speed);
   }
 
@@ -861,6 +1055,13 @@ class Game extends Phaser.Scene {
     s.body.setSize(12, 12);
     const v = 130 * speed * (1 + (LEVEL.speed - 1) * (speed > 1 ? 0.5 : 1)); // Guardians' bolts are already fast
     s.setVelocity(Math.cos(angle) * v, Math.sin(angle) * v);
+  }
+
+  // The angle from x, y to the player, or to where they will be by the time a shot at this speed arrives
+  aimAt(x, y, speed, ahead) {
+    const p = this.player, run = Phaser.Math.Clamp(p.body.velocity.x, -this.runSpeed(), this.runSpeed());
+    const px = p.x + (ahead ? run * 0.85 * Math.abs(p.x - x) / speed : 0);
+    return Math.atan2(p.y - y, Phaser.Math.Clamp(px, ARENA_L + 10, WORLD_W - 10) - x);
   }
 
   // ---------- Boss ----------
@@ -881,8 +1082,8 @@ class Game extends Phaser.Scene {
     const p = this.player, now = this.now, rage = b.hp <= LEVEL.bossHealth * LEVEL.rage;
     const next = (mode, ms) => { b.mode = mode; b.until = now + ms; };
     const faceP = () => { b.dir = p.x < b.x ? -1 : 1; };
-    const rest = () => next('walk', (rage ? 550 : 900) / quick);
-    const aim = o => { const x = b.x + b.dir * 24, y = b.y - 2; this.enemyShot(x, y, Math.atan2(p.y - y, p.x - x) + o, 1.25); };
+    const rest = () => next('walk', (rage ? 550 : 900) / quick / BOSS.pace);
+    const aim = o => { const x = b.x + b.dir * 24, y = b.y - 2; this.enemyShot(x, y, this.aimAt(x, y, 170 * quick, no >= 2 && b.left % 2) + o, 1.25); }; // every other shot aims ahead
     b.setAlpha(now < (b.flashUntil || 0) ? 0.5 : 1);
 
     // Help arrives at two thirds and one third health
@@ -897,11 +1098,12 @@ class Game extends Phaser.Scene {
     if (b.mode === 'walk') {
       if (Math.abs(p.x - b.x) > 10) faceP();
       const far = Math.abs(p.x - b.x) > 230; // hurries to catch up, attacks once in range
-      b.setVelocityX(b.dir * quick * (far ? 120 : rage ? 72 : 50));
+      b.setVelocityX(b.dir * quick * (far ? 150 : rage ? 88 : 62));
       if (now > b.until && !far) {
         const moves = ['burst', 'spread', 'charge', ...(no >= 2 ? ['slam'] : []), ...(no >= 3 ? ['rain'] : [])].filter(m => m !== b.attack);
         faceP(); b.attack = Phaser.Utils.Array.GetRandom(moves); // never the same one twice in a row
-        next('warn', (b.attack === 'charge' ? 700 : 480) * (rage ? 0.8 : 1));
+        if (no >= 2 && p.y < b.y - 50 && Math.random() < 0.6) b.attack = 'slam'; // goes after a player up on a platform
+        next('warn', (b.attack === 'charge' ? 700 : 480) * (rage ? 0.8 : 1) / BOSS.pace);
       }
     } else if (b.mode === 'warn') {
       b.setVelocityX(0).setAlpha(Math.floor(now / 80) % 2 ? 0.4 : 1);
@@ -916,13 +1118,13 @@ class Game extends Phaser.Scene {
       }
     } else if (b.mode === 'burst') { // aimed shots, one after another
       b.setVelocityX(0);
-      if (now >= b.shotAt) { faceP(); aim(0); b.shotAt = now + 190; if (--b.left <= 0) rest(); }
+      if (now >= b.shotAt) { faceP(); aim(0); b.shotAt = now + 190 / BOSS.pace; if (--b.left <= 0) rest(); }
     } else if (b.mode === 'rain') { // bolts fall around the player
       b.setVelocityX(0);
       if (now >= b.shotAt) {
         const x = Phaser.Math.Clamp(p.x + Phaser.Math.Between(-110, 110), ARENA_L + 10, WORLD_W - 10);
         this.enemyShot(x, this.cameras.main.scrollY - 10, Math.PI / 2, 1.3);
-        b.shotAt = now + 170; if (--b.left <= 0) rest();
+        b.shotAt = now + 170 / BOSS.pace; if (--b.left <= 0) rest();
       }
     } else if (b.mode === 'slam') { // leaps onto the player and sends a shockwave both ways
       const f = Math.min(1, (now - b.jumpAt) / (b.until - b.jumpAt));
@@ -930,18 +1132,18 @@ class Game extends Phaser.Scene {
       if (f >= 1) {
         this.cameras.main.shake(200, 0.015);
         [0, Math.PI].forEach(a => this.enemyShot(b.x + Math.cos(a) * 30, GATE_Y - 10, a, 1.5));
-        next('stun', rage ? 350 : 600);
+        next('stun', (rage ? 350 : 600) / BOSS.pace);
       }
     } else if (b.mode === 'charge') {
       b.setVelocityX(b.dir * quick * 250);
       const past = (b.x - p.x) * b.dir > 110; // overshot the player
       if ((b.dir < 0 && b.x < ARENA_L + 30) || (b.dir > 0 && b.x > WORLD_W - 30) || past || now > b.until) {
         this.cameras.main.shake(200, 0.015);
-        if (--b.passes > 0) { faceP(); next('charge', 2600); } else next('stun', 1000 / quick); // turns around when angry
+        if (--b.passes > 0) { faceP(); next('charge', 2600); } else next('stun', 1000 / quick / BOSS.pace); // turns around when angry
       }
     } else { // stunned: safe to touch, and the best time to hit it
       b.setVelocityX(0);
-      if (now > b.until) next('walk', 500);
+      if (now > b.until) next('walk', 500 / BOSS.pace);
     }
     b.x = Phaser.Math.Clamp(b.x, ARENA_L + 24, WORLD_W - 24);
     b.setFlipX(b.dir > 0);
@@ -953,42 +1155,61 @@ class Game extends Phaser.Scene {
     const { kind, name } = LEVEL.boss;
     const b = this.boss = this.enemies.create(ARENA_L + 420, GATE_Y - 34, kind === 'gun' ? 'trooper' : 'knight').setDepth(4).setScale(1.4);
     b.body.setSize(20, 34, false).setOffset(27.5, 14);
-    Object.assign(b, { duelist: true, saber: kind !== 'gun', hp: LEVEL.bossHealth, mode: 'stalk', until: this.now + 1200, dir: -1, vy: 0, moves: 0, dodgeAt: 0 });
+    Object.assign(b, { duelist: true, saber: kind !== 'gun', hp: LEVEL.bossHealth, mode: 'stalk', until: this.now + 1200, dir: -1, vy: 0, moves: 0, dodgeAt: 0, chaseAt: 0, climbAt: 0, dropUntil: 0, comboAt: 0, keep: 0, grounded: true });
     this.toast(name + (b.saber ? '\nSwing at the same time to block its saber' : ''), 3000);
   }
 
   updateDuel(b) {
-    const quick = 1 + (LEVEL.speed - 1) / 2, ground = GATE_Y - 34;
+    const quick = 1 + (LEVEL.speed - 1) / 2, both = LEVEL.boss.kind === 'both';
     const p = this.player, now = this.now, dx = p.x - b.x, dist = Math.abs(dx), rage = b.hp <= LEVEL.bossHealth * LEVEL.rage;
     const next = (mode, ms) => { b.mode = mode; b.until = now + ms; };
     const face = () => { b.dir = dx < 0 ? -1 : 1; };
-    const rest = () => { b.moves++; next('stalk', b.saber ? CFG.comboReset : (rage ? 450 : 800) / quick); }; // a saber combo takes as long to reset as the player's
-    const windup = ms => { face(); next('windup', ms / quick); };
-    const airborne = b.y < ground - 1;
+    const rest = () => { // a saber combo needs time to reset. A boss with both weapons shoots meanwhile
+      b.moves++; if (b.saber) b.comboAt = now + BOSS.comboReset;
+      next('stalk', !b.saber ? (rage ? 400 : 700) / quick / BOSS.pace : both ? 200 : BOSS.comboReset);
+    };
+    const windup = ms => { face(); next('windup', ms / quick / BOSS.pace); };
+    const dash = dir => { b.keep = b.until; b.dashDir = dir; next('dash', 260); }; // then carries on where it was
+    const away = () => p.x < b.x && b.x > WORLD_W - 120 ? -1 : p.x > b.x && b.x < ARENA_L + 120 ? 1 : -b.dir;
+    const level = Math.abs(p.y - b.y) < 50; // on the same floor as the player
     b.setAlpha(now < (b.flashUntil || 0) ? 0.5 : 1);
     let vx = 0;
 
     if (b.mode === 'stalk') {
       face();
-      const want = b.saber ? 58 : 170;
-      vx = dist > want + 12 ? b.dir : dist < want - 40 ? -b.dir : 0;
-      vx *= 115 * quick;
-      if (!airborne && p.y < b.y - 60 && Math.random() < this.dt * 2) b.vy = -400; // jumps after a player on a platform
-      if (LEVEL.boss.kind === 'both' && b.moves >= (b.saber ? 1 : 3) && now > b.until && !airborne) { b.moves = 0; b.saber = !b.saber; this.fx('hit', b.x, b.y); }
-      if (now > b.until && !airborne) {
-        const r = Math.random();
-        if (b.saber) {
-          b.swings = ENEMY_COMBO[this.levelNo]; b.lunge = false;
-          if (dist < 80) windup(430);
-          else if (dist < 240 && r < 0.6) { b.lunge = true; windup(430); }
-          else if (dist < 260) { b.vy = -430; b.leapX = Phaser.Math.Clamp(dx / 0.8, -330, 330); face(); next('leap', 2000); }
-        } else if (dist < 80 && now > b.dodgeAt) { b.dodgeAt = now + 1400; b.dashDir = p.x < b.x && b.x > WORLD_W - 120 ? -1 : p.x > b.x && b.x < ARENA_L + 120 ? 1 : -b.dir; next('dash', 260); }
-        else if (r < 0.45) { b.left = 3 + (rage ? 2 : 0); b.shotAt = now + 350; next('shots', 9999); }
-        else if (r < 0.75) next('charge-up', 1000 / quick);
-        else { b.vy = -430; b.left = 3; b.shotAt = now + 200; next('shots', 9999); } // shoots while jumping
+      const resting = b.saber && b.until - now > 600;
+      const want = b.saber ? (resting ? 95 : 52) : 170, run = resting ? 110 : b.saber ? 165 : 125;
+      vx = (dist > want + 12 ? b.dir : dist < want - 40 ? -b.dir : 0) * run * quick;
+
+      // Sees your attacks coming: dashes away from a swing, jumps over a shot
+      if (this.swing && b.sawSwing !== this.swing && dist < 85 && level) {
+        b.sawSwing = this.swing;
+        if (now > b.dodgeAt && Math.random() < 0.5) { b.dodgeAt = now + 1700; dash(away()); }
+      }
+      const shot = !b.saber && this.shots.getChildren().find(s => !s.seen && Math.abs(s.y - b.y) < 30 && Math.abs(s.x - b.x) < 100 && (b.x - s.x) * s.body.velocity.x > 0);
+      if (shot) { shot.seen = true; if (b.grounded && Math.random() < 0.5) b.vy = -400; }
+
+      if (b.mode === 'stalk' && b.grounded) {
+        if (this.duelClimb(b, quick)) return this.moveDuelist(b, b.mode === 'leap' ? b.leapX : 0);
+        if (dist > (b.saber ? 170 : 260) && now > b.chaseAt) { b.chaseAt = now + 1500 / quick; dash(b.dir); } // closes the distance
+        else if (both && now > b.until && (b.saber ? b.moves >= 1 : b.moves >= 3 && now > b.comboAt)) { b.moves = 0; b.saber = !b.saber; this.fx('hit', b.x, b.y); }
+        else if (now > b.until) {
+          const r = Math.random();
+          if (b.saber) {
+            if (level && dist < 240) {
+              b.swings = ENEMY_COMBO[this.levelNo]; b.lunge = dist >= 80;
+              if (b.lunge && r < 0.35) { b.vy = -430; b.leapX = Phaser.Math.Clamp(dx / 0.8, -330, 330); b.attacks = true; next('leap', 2000); }
+              else windup(430);
+            }
+          } else if (dist < 80 && now > b.dodgeAt) { b.dodgeAt = now + 1200; dash(away()); }
+          else if (r < 0.45) { b.left = 3 + (rage ? 2 : 0); b.shotAt = now + 350 / BOSS.pace; next('shots', 9999); }
+          else if (r < 0.75) next('charge-up', 1000 / quick / BOSS.pace);
+          else { b.vy = -430; b.left = 3; b.shotAt = now + 200; next('shots', 9999); } // shoots while jumping
+        }
       }
     } else if (b.mode === 'windup') { // saber raised and blinking: get ready to swing
       b.setAlpha(Math.floor(now / 60) % 2 ? 0.5 : 1);
+      if (!b.lunge && dist > 45) { face(); vx = b.dir * 100 * quick; } // keeps walking at you
       if (now > b.until) {
         b.swings--; b.struck = false; b.slashAt = now; b.spin = b.swings === 0; next('slash', 220);
         this.fx('swing' + (b.spin ? 2 : b.swings % 2) + '-' + LEVEL.boss.slash, b.x + (b.spin ? 0 : b.dir * 34), b.y - 2).setFlipX(b.dir < 0).setScale(1.6);
@@ -1001,41 +1222,70 @@ class Game extends Phaser.Scene {
         if (this.strike(b, 70, b.spin) === 'block') {
           b.lunge = false;
           if (b.swings > 0) windup(330); // keeps swinging: block the whole combo to stun it
-          else { b.moves++; next('stun', CFG.comboReset); }
+          else { b.moves++; b.comboAt = now + BOSS.stun; next('stun', BOSS.stun); }
         }
       }
       if (b.mode === 'slash' && now > b.until) { b.lunge = b.swings > 0 && dist > 80; if (b.swings > 0) windup(300); else rest(); } // follows a player who backs off
-    } else if (b.mode === 'leap') { // comes down swinging
+    } else if (b.mode === 'leap') { // onto a platform, or at the player and down swinging
       vx = b.leapX;
-      if (!airborne && b.vy >= 0 && now > b.until - 1900) { windup(180); }
+      if (b.grounded && b.vy >= 0 && now > b.until - 1900) {
+        if (b.attacks) windup(180); else { b.mode = 'stalk'; b.until = Math.max(b.keep, now + 120); }
+      }
     } else if (b.mode === 'dash') {
       vx = b.dashDir * 380; if (Math.floor(now / 40) % 2) this.ghost(b);
-      if (now > b.until) next('stalk', 150);
-    } else if (b.mode === 'shots') {
-      face();
+      if (now > b.until || b.dashDir === b.dir && dist < 60) { b.mode = 'stalk'; b.until = Math.max(b.keep, now + 120); }
+    } else if (b.mode === 'shots') { // backs off while shooting if you get close
+      face(); vx = dist < 130 ? -b.dir * 90 * quick : 0;
       if (now >= b.shotAt) {
         const x = b.x + b.dir * 30, y = b.y - 3;
-        this.enemyShot(x, y, Math.atan2(p.y - y, p.x - x), 1.4);
-        b.shotAt = now + 230; if (--b.left <= 0) rest();
+        this.enemyShot(x, y, this.aimAt(x, y, 182 * quick, b.left % 2), 1.4); // every other shot aims ahead of you
+        b.shotAt = now + 230 / BOSS.pace; if (--b.left <= 0) rest();
       }
     } else if (b.mode === 'charge-up') { // glows, then fires one big fast shot
       face(); b.setAlpha(Math.floor(now / 60) % 2 ? 0.5 : 1);
       if (now > b.until) {
-        const x = b.x + b.dir * 34, y = b.y - 3, a = Math.atan2(p.y - y, p.x - x), s = this.enemyShots.create(x, y, 'charged').play('charged').setRotation(a).setDepth(6);
+        const x = b.x + b.dir * 34, y = b.y - 3, a = this.aimAt(x, y, 300 * quick, true), s = this.enemyShots.create(x, y, 'charged').play('charged').setRotation(a).setDepth(6);
         s.body.setSize(30, 26); s.setVelocity(Math.cos(a) * 300 * quick, Math.sin(a) * 300 * quick);
         this.cameras.main.shake(100, 0.006); rest();
       }
     } else if (now > b.until) next('stalk', 250); // stunned after being blocked: hit it now
+    this.moveDuelist(b, vx);
+  }
 
-    // Its own gravity: it only stands on the arena floor
-    b.vy += CFG.gravity * this.dt;
-    b.y = Math.min(ground, b.y + b.vy * this.dt);
-    if (b.y >= ground) b.vy = Math.min(0, b.vy);
+  // Follows the player up and down the arena's platforms. Returns true if it set off.
+  duelClimb(b, quick) {
+    const p = this.player, now = this.now, feet = b.y + 34, goal = this.standingOn;
+    if (!goal || now < b.climbAt || Math.abs(goal[1] - feet) < 30) return false;
+    b.climbAt = now + 350 / quick;
+    if (goal[1] > feet) { b.dropUntil = now + 220; b.vy = 80; b.grounded = false; return true; }
+    let best = null, score = Infinity;
+    PLATFORMS.forEach(([x, y, w, solid]) => {
+      const rise = feet - y, to = Phaser.Math.Clamp(p.x, x + 14, x + w - 14), near = Phaser.Math.Clamp(b.x, x + 14, x + w - 14);
+      if (solid || x < ARENA_L || rise < 20 || rise > 110 || y < goal[1] || Math.abs(near - b.x) > 150) return;
+      const s = Math.abs(to - p.x) + 2 * Math.abs(y - goal[1]);
+      if (s < score) { score = s; best = [Phaser.Math.Clamp(to, near - 40, near + 40), rise]; }
+    });
+    if (!best) return false;
+    const v = Math.sqrt(2 * CFG.gravity * (best[1] + 22)), time = v / CFG.gravity + Math.sqrt(44 / CFG.gravity);
+    b.keep = b.until; b.attacks = false; b.vy = -v; b.leapX = Phaser.Math.Clamp((best[0] - b.x) / time, -330, 330);
+    b.dir = Math.sign(b.leapX) || b.dir; b.mode = 'leap'; b.until = now + 2000; b.grounded = false;
+    return true;
+  }
+
+  // Its own gravity: it stands on the arena floor and platforms
+  moveDuelist(b, vx) {
+    const feet = b.y + 34;
+    b.vy = Math.min(CFG.maxFall, b.vy + CFG.gravity * this.dt);
+    const to = feet + b.vy * this.dt;
+    const deck = b.vy < 0 ? undefined : PLATFORMS.filter(([x, y, w, solid]) => !solid && feet <= y + 1 && to >= y && b.x + 10 > x && b.x - 10 < x + w && (y >= GATE_Y || this.now > b.dropUntil)).sort((a, c) => a[1] - c[1])[0];
+    b.y = Math.min(deck ? deck[1] : to, GATE_Y) - 34;
+    b.grounded = !!deck || b.vy >= 0 && to >= GATE_Y;
+    if (b.grounded) b.vy = 0;
     b.setVelocity(vx, 0);
     b.x = Phaser.Math.Clamp(b.x, ARENA_L + 24, WORLD_W - 24);
     b.setFlipX(b.dir < 0);
     const look = LEVEL.boss.kind === 'gun' ? 'trooper' : b.saber ? 'knight' : 'knight-gun';
-    if (airborne) { b.anims.stop(); b.setTexture(look, b.vy < 0 ? 30 : 32); }
+    if (!b.grounded) { b.anims.stop(); b.setTexture(look, b.vy < 0 ? 30 : 32); }
     else b.play(vx ? look : look + '-ready', true);
   }
 
@@ -1138,6 +1388,7 @@ class Game extends Phaser.Scene {
     const ready = this.levelTime > 3500; // let the level name show first
     if (ready && !HINTS.wall && WALLS.some(([wx, wy, , wh]) => near(wx, wy + wh))) { HINTS.wall = true; this.toast('WALL JUMP\nHold toward the wall, then press Jump', 4500); }
     if (ready && !HINTS.dash && LEVEL.dashes.some(([hx, hy]) => near(hx, hy))) { HINTS.dash = true; this.toast('GAP TOO WIDE? DASH\nJump, then press Shift or K in the air', 4500); }
+    this.regrowFood();
     const x = this.player.x;
     if (x > GATE_X - 800 && Math.abs(this.player.y - GATE_Y) < 500) this.stockPile(this.maxFood());
     CHECKPOINTS.forEach((c, i) => { // saves your place, but does not heal
@@ -1211,7 +1462,7 @@ class Game extends Phaser.Scene {
     const nearGate = !this.gateOpen && this.player.x > GATE_X - 130 && this.player.y < GATE_Y;
     $('gems').textContent = nearGate ? 'NEED ' + (LEVEL.gemsNeeded - this.gems) + ' MORE'
       : 'GEMS ' + this.gems + ' / ' + LEVEL.gemsNeeded + (this.gateOpen ? ' OPEN' : '');
-    $('food').textContent = 'FOOD ' + this.up.food + ' / ' + this.maxFood() + (this.up.food ? '  E: eat' : '');
+    $('food').textContent = 'FOOD ' + this.up.food + ' / ' + this.maxFood() + (this.up.food ? '  E: +' + this.foodHeal() + ' HP' : '');
     $('time').textContent = 'TIME ' + clock(this.levelTime);
     const w = this.weapon();
     $('ammo').textContent = 'LV' + (this.levelNo + 1) + '  ' + w.name;

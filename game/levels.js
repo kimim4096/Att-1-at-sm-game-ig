@@ -264,7 +264,7 @@ const plan = (rooms, o) => {
   return lowest > 608 ? lay(608 - (lowest - 608)) : level;
 };
 
-// damage: health lost per hit. health and speed multiply what enemies have in level 1.
+// damage: health lost per hit, and bossDamage per hit in the boss fight. health and speed multiply what enemies have in level 1.
 // rage: the share of the Guardian's health at which it gets angry. roof: height where the ship ends and space begins.
 // Rooms: A zigzag up, V zigzag down, C climb a shaft, T tower up, F well down, L leap across with dashes.
 // foes: the order enemies appear in (w walker, f flyer, m mech, k saber knight).
@@ -272,16 +272,16 @@ const plan = (rooms, o) => {
 // boss kinds: mech, saber or gun (fight like the player), or both (switches weapons).
 // To add a level, copy a line and change the letters.
 const LEVELS = [
-  { name: 'DERELICT DECKS', boss: { kind: 'mech', name: 'GUARDIAN MECH' }, damage: 1, health: 1, speed: 1, bossHealth: 125, rage: 0.5, roof: 0, ...level1 },
-  { name: 'THE REACTOR', boss: { kind: 'saber', name: 'THE RED BLADE', color: 0xff3030, slash: 4 }, damage: 2, health: 2, speed: 1.1, bossHealth: 900, rage: 0.5, roof: -99999, haze: 0x0a4a50,
+  { name: 'DERELICT DECKS', boss: { kind: 'mech', name: 'GUARDIAN MECH' }, damage: 1, health: 1, speed: 1, bossHealth: 270, bossDamage: 2, rage: 0.5, roof: 0, ...level1 },
+  { name: 'THE REACTOR', boss: { kind: 'saber', name: 'THE RED BLADE', color: 0xff3030, slash: 4 }, damage: 2, health: 2, speed: 1.1, bossHealth: 1050, bossDamage: 3, rage: 0.5, roof: -99999, haze: 0x0a4a50,
     ...plan('AVCLFTA', { foes: 'mwkmwf', crowd: [1.1, 1.4], layers: 5, steps: 9, leaps: 1 }) },
-  { name: 'THE OUTER HULL', boss: { kind: 'mech', name: 'GUARDIAN MECH II' }, damage: 3, health: 3.2, speed: 1.2, bossHealth: 420, rage: 0.6, roof: 640,
+  { name: 'THE OUTER HULL', boss: { kind: 'mech', name: 'GUARDIAN MECH II' }, damage: 3, health: 3.2, speed: 1.2, bossHealth: 1000, bossDamage: 4, rage: 0.6, roof: 640,
     ...plan('CAFLTVAC', { foes: 'mwkfmw', crowd: [1.3, 1.7], layers: 5, steps: 9, leaps: 2 }) },
-  { name: 'THE FOUNDRY', boss: { kind: 'gun', name: 'THE WHITE TROOPER' }, damage: 4, health: 4.6, speed: 1.3, bossHealth: 950, rage: 0.6, roof: -900, haze: 0x702808,
+  { name: 'THE FOUNDRY', boss: { kind: 'gun', name: 'THE WHITE TROOPER' }, damage: 4, health: 4.6, speed: 1.3, bossHealth: 1400, bossDamage: 5, rage: 0.6, roof: -900, haze: 0x702808,
     ...plan('TAVCLFAC', { foes: 'mkwfwk', crowd: [1.5, 1.9], layers: 6, steps: 13, leaps: 2 }) },
-  { name: 'THE CORE', boss: { kind: 'saber', name: 'THE VIOLET BLADE', color: 0xa040ff, slash: 5 }, damage: 6, health: 6.5, speed: 1.4, bossHealth: 2600, rage: 0.7, roof: -99999, haze: 0x501060,
+  { name: 'THE CORE', boss: { kind: 'saber', name: 'THE VIOLET BLADE', color: 0xa040ff, slash: 5 }, damage: 6, health: 6.5, speed: 1.4, bossHealth: 11000, bossDamage: 9, rage: 0.7, roof: -99999, haze: 0x501060,
     ...plan('ACFTLAVCT', { foes: 'kwmfwk', crowd: [1.7, 2.2], layers: 6, steps: 13, leaps: 2 }) },
-  { name: 'NO RETURN', boss: { kind: 'both', name: 'THE DARK MARINE', color: 0, slash: 6 }, damage: 8, health: 9, speed: 1.5, bossHealth: 2000, rage: 1, roof: 640, haze: 0x700818, final: true,
+  { name: 'NO RETURN', boss: { kind: 'both', name: 'THE DARK MARINE', color: 0, slash: 6 }, damage: 8, health: 9, speed: 1.5, bossHealth: 6500, bossDamage: 10, rage: 1, roof: 640, haze: 0x700818, final: true,
     ...plan('CAVTLFACVT', { foes: 'kwfmkwfwk', crowd: [1.8, 2.3], layers: 7, steps: 17, leaps: 3 }) },
 ];
 LEVELS.forEach(l => { l.gemsNeeded = Math.round(l.gems.length * 0.45); });
