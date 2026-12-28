@@ -282,7 +282,7 @@ const LEVELS = [
     ...plan('TAVCLFAC', { foes: 'mkwfwk', crowd: [1.5, 1.9], layers: 6, steps: 13, leaps: 2 }) },
   { name: 'THE CORE', boss: { kind: 'saber', name: 'THE VIOLET BLADE', color: 0xa040ff, slash: 5, waves: true }, damage: 6, health: 6.5, speed: 1.4, bossHealth: 9800, bossDamage: 9, rage: 0.7, roof: -99999, haze: 0x501060,
     ...plan('ACFTLAVCT', { foes: 'kwmfwk', crowd: [1.7, 2.2], layers: 6, steps: 13, leaps: 2 }) },
-  { name: 'NO RETURN', boss: { kind: 'both', name: 'THE DARK MARINE', color: 0, slash: 6 }, damage: 8, health: 9, speed: 1.5, bossHealth: 5700, bossDamage: 10, rage: 1, roof: 640, haze: 0x700818, final: true,
+  { name: 'NO RETURN', boss: { kind: 'both', name: 'THE DARK MARINE', color: 0, slash: 6 }, damage: 8, health: 9, speed: 1.5, bossHealth: 6300, bossDamage: 10, rage: 1, roof: 640, haze: 0x700818, final: true,
     ...plan('CAVTLFACVT', { foes: 'kwfmkwfwk', crowd: [1.8, 2.3], layers: 7, steps: 17, leaps: 3 }) },
 ];
 // Fuel cans for the jetpack: only a few, spread evenly along the level on floors with room for one

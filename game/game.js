@@ -85,6 +85,7 @@ class Game extends Phaser.Scene {
     this.up.jet = this.up.jet || this.levelNo > 1; // the jetpack comes from the level 2 boss
     this.up.jetLevel = this.up.jetLevel || 0; this.up.fuel = this.jetpack().fuel; // every level starts with a full tank
     this.deaths = data.deaths || 0; this.playTime = data.playTime || 0;
+    this.splits = data.splits || []; this.clockOn = true; // the clock stops when a boss dies and starts with the next level
     this.levelTime = 0; this.picks = 0; this.hasSaber = this.levelNo > 0; this.lastSwingAt = -999;
     loadLevel(this.levelNo);
   }
@@ -179,9 +180,9 @@ class Game extends Phaser.Scene {
     };
     this.keys.jet = [this.keys.jump[0]]; // Space jumps, and flies when held. Up and W only jump
     if (this.levelNo) { this.state = 'play'; this.announceLevel(); }
-    else showMsg('<b>DERELICT</b>\nCollect gems to open the gate, then beat the boss.\nSmaller mechs drop upgrades. Food heals you, and you can carry some.\nIf you die, you go back to the last checkpoint, as you were then.\n\n' +
+    else showMsg('<b>DERELICT</b>\nBeat all six levels as fast as you can!\nCollect gems to open the gate, then beat the boss.\nSmaller mechs drop upgrades. Food heals you, and you can carry some.\nIf you die, you go back to the last checkpoint, as you were then.\n\n' +
       'Move: Arrows or A/D\nJump: Space, Up or W (also off walls)\nDash: Shift or K\nAttack: J or X, Eat food: E\n' +
-      'Drop through a platform: Down + Jump\nPause: Esc, Music: M\nPress Enter to start');
+      'Drop through a platform: Down + Jump\nPause: Esc, Music: M, Leaderboard: L\nPress Enter to start');
   }
 
   announceLevel() {
@@ -1424,6 +1425,7 @@ class Game extends Phaser.Scene {
   }
 
   win() {
+    this.clockOn = false; this.splits = [...this.splits, this.playTime];
     this.enemyShots.clear(true, true);
     this.enemies.getChildren().filter(e => e !== this.boss).forEach(e => e.destroy());
     const b = this.boss, x = b.x; this.boss = null; b.dying = true; b.disableBody(false, false); b.anims.stop();
@@ -1442,7 +1444,7 @@ class Game extends Phaser.Scene {
     this.chargeGlow.setVisible(false); this.charge = this.level = 0;
     this.time.delayedCall(this.levelNo > 1 ? 2200 : 300, () => {
       this.picks = this.levelNo === LEVELS.length - 1 ? 0 : 2; $('toast').textContent = '';
-      this.showClear();
+      if (this.levelNo === LEVELS.length - 1) Board.finish({ ms: this.playTime, deaths: this.deaths, splits: this.splits }, () => this.showClear()); else this.showClear();
     });
   }
 
@@ -1453,10 +1455,18 @@ class Game extends Phaser.Scene {
     this.canRestart = this.picks === 0;
     const row = (key, kind, label) => key + ': ' + label + '  ' + weaponName(kind, this.up[kind]) + (full(kind) ? ' (best)' : this.picks ? ' > ' + weaponName(kind, this.up[kind] + 1) : '');
     showMsg('<b>' + (last ? 'YOU WIN' : 'LEVEL ' + (this.levelNo + 1) + ' CLEAR') + '</b>' +
-      '\nLevel time ' + clock(this.levelTime) + ', total ' + clock(this.playTime) + '\nGems ' + this.gems + ' / ' + GEMS.length + ', deaths ' + this.deaths +
+      '\nLevel time ' + Board.time(this.levelTime) + ', run ' + Board.time(this.playTime) + this.versusBest() + '\nGems ' + this.gems + ' / ' + GEMS.length + ', deaths ' + this.deaths +
       (last ? '\n\nPress Enter to play again' : '\n\n' + (this.picks ? 'Choose ' + this.picks + ' weapon upgrade' + (this.picks > 1 ? 's' : '') + ':' : 'Your weapons:') +
         '\n' + row('1', 'saber', 'Lightsaber') + '\n' + row('2', 'gun', 'Blaster') +
         (this.picks ? '\n\nPress 1 or 2' : '\n\nNext: ' + LEVELS[this.levelNo + 1].name + '\nPress Enter to continue')));
+  }
+
+  // How far ahead of or behind your fastest run you are
+  versusBest() {
+    const best = Board.best(), then = best && best.splits && best.splits[this.levelNo];
+    if (!then || this.levelNo === LEVELS.length - 1) return '';
+    const d = this.playTime - then;
+    return '\n' + Board.time(Math.abs(d)) + (d <= 0 ? ' AHEAD of' : ' behind') + ' your best run';
   }
 
   pick(kind) {
@@ -1477,8 +1487,8 @@ class Game extends Phaser.Scene {
     const start = this.keys.start.map(k => Phaser.Input.Keyboard.JustDown(k)).some(Boolean);
 
     if (this.state === 'title' && start) { this.state = 'play'; showMsg(''); this.announceLevel(); }
-    else if (this.state === 'play') {
-      this.playTime += delta; this.levelTime += delta;
+    if ((this.state === 'play' || this.state === 'dead') && this.clockOn) { this.playTime += delta; this.levelTime += delta; }
+    if (this.state === 'play') {
       this.updatePlayer();
       this.updateProgress();
     } else if (this.state === 'dead' && this.now > this.respawnAt) this.respawn();
@@ -1486,7 +1496,7 @@ class Game extends Phaser.Scene {
     else if (this.state === 'win' && this.canRestart && start) {
       this.canRestart = false; showMsg('');
       const next = this.levelNo + 1;
-      return void this.scene.restart(next < LEVELS.length ? { level: next, up: this.up, deaths: this.deaths, playTime: this.playTime } : {});
+      return void this.scene.restart(next < LEVELS.length ? { level: next, up: this.up, deaths: this.deaths, playTime: this.playTime, splits: this.splits } : {});
     }
 
     if (this.state === 'play' || this.state === 'dead') this.updateEnemies();
@@ -1625,7 +1635,7 @@ class Game extends Phaser.Scene {
       : 'GEMS ' + this.gems + ' / ' + LEVEL.gemsNeeded + (this.gateOpen ? ' OPEN' : '');
     $('food').textContent = 'FOOD ' + this.up.food + ' / ' + this.maxFood() + (!this.up.food ? '' : this.now < this.eatReady ? '  chewing...' : '  E: +' + this.foodHeal() + ' HP');
     $('fuelBox').hidden = !this.up.jet; $('fuel').style.width = this.up.fuel / this.jetpack().fuel * 100 + '%'; $('fuel').parentNode.style.width = 9 * this.jetpack().fuel / CFG.jetFuel + 'cqw'; // a bigger tank has a longer bar
-    $('time').textContent = 'TIME ' + clock(this.levelTime);
+    $('time').textContent = 'RUN ' + Board.time(this.playTime).slice(0, -1);
     const w = this.weapon();
     $('ammo').textContent = 'LV' + (this.levelNo + 1) + '  ' + w.name;
     $('combo').textContent = w.gun ? '' : 'COMBO ' + '\u25A0'.repeat(Math.max(0, this.swingsLeft())) + '\u25A1'.repeat(this.swingsUsed);
@@ -1655,8 +1665,10 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   if (e.key === 'Enter') Music.start();
   if (e.key === 'm' || e.key === 'M') { Music.setMuted(!Music.muted); $('muted').hidden = !Music.muted; }
+  const s = game.scene.scenes[0], paused = game.scene.isPaused(s);
+  if ((e.key === 'l' || e.key === 'L') && (paused || s.state === 'title')) return void Board.show();
+  if ((e.key === 'r' || e.key === 'R') && paused) { s.input.keyboard.resetKeys(); Music.pause(Music.held = false); $('toast').textContent = ''; return void s.scene.restart({}); }
   if (e.key !== 'Escape') return;
-  const s = game.scene.scenes[0];
-  if (game.scene.isPaused(s)) { s.input.keyboard.resetKeys(); s.scene.resume(); showMsg(''); Music.pause(Music.held = false); }
-  else if (s.state === 'play') { s.scene.pause(); showMsg('<b>PAUSED</b>\nPress Esc to resume'); Music.pause(Music.held = true); }
+  if (paused) { s.input.keyboard.resetKeys(); s.scene.resume(); showMsg(''); Music.pause(Music.held = false); }
+  else if (s.state === 'play') { s.scene.pause(); showMsg('<b>PAUSED</b>\nYour time is stopped too.\nEsc: resume\nR: start a new run\nL: leaderboard'); Music.pause(Music.held = true); }
 });
