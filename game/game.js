@@ -34,7 +34,7 @@ const JETPACKS = ['JETPACK', 'TWIN JETPACK', 'TURBO JETPACK', 'PLASMA JETPACK', 
 const JET_MECH = 3; // the third mech you beat in a level drops it
 const weaponName = (kind, n) => (kind === 'gun' ? GUNS[Math.floor(n / 3)] : SABERS[Math.floor(n / 3)][0]) + '+'.repeat(n % 3);
 const DROPS = ['weapon', 'health', 'health', 'weapon', 'health', 'speed']; // mechs drop these in turn. Weapons alternate: gun, saber
-const BOSS = { pace: 1.35, comboReset: 2500, stun: 3000 }; // pace: how much faster bosses warn, attack and recover; ms a saber boss rests after a combo; ms it is stunned when you block a whole combo
+const BOSS = { comboReset: 2500, stun: 3000 }; // ms a saber boss rests after a combo; ms it is stunned when you block a whole combo
 const EXPECTED = [[5, 2], [8, 8], [13, 12], [21, 20], [27, 26], [32, 29]]; // health and weapon upgrades most players have at each boss
 const PARRY = [0, 0.2, 0, 0, 0.35, 0.35]; // by level: chance a saber boss that is ready blocks your swing
 const BLOCK = { shots: 0.75, early: 170, late: 130 }; // chance a saber boss blocks a shot; ms around its strike in which your swing blocks it
@@ -53,6 +53,7 @@ const TYPES = {
   biped:  { hp: 14, w: 34, h: 50, floorGap: 32, speed: 22, chase: 48, facesLeft: false },
 };
 
+const HOP = 20; // how high ground enemies jump. Floors are at least 48 apart, so they can't reach another one
 const FLYER = { hw: 11, hh: 10, cell: 8, size: 100 }; // half width and height for bumping into things; squares of the map they find their way with
 
 const $ = id => document.getElementById(id);
@@ -151,6 +152,7 @@ class Game extends Phaser.Scene {
     });
     this.physics.add.overlap(this.shots, this.enemies, (s, e) => this.hitEnemy(s, e));
     this.physics.add.overlap(p, this.enemies, (_, e) => {
+      if (e.deck && this.standingOn && this.standingOn[1] !== e.homeY) return; // tall mechs can't hurt you through the floor
       const harmless = e === this.boss && LEVEL.boss.calm && e.mode !== 'charge' && e.mode !== 'slam'; // this one only hurts when it attacks
       if (this.now < this.safeUntil || this.now < e.passUntil) e.passUntil = Math.min(this.dashReady, this.now + 100); // dashed into it: safe until you are out of it, or can dash again
       if (e.mode !== 'stun' && !(this.now < e.passUntil) && e.type !== 'knight' && !e.duelist && !harmless) this.hurt(e.x, e === this.boss ? 1 : undefined); // knights only hurt with their sabers. Touching a boss mech costs 1 health, its attacks cost more
@@ -345,7 +347,7 @@ class Game extends Phaser.Scene {
     this.invulnUntil = 0; this.stunUntil = 0; this.coyoteUntil = 0; this.bufferUntil = 0;
     this.nextShot = 0; this.chargeStart = null; this.gunBuffer = 0; this.fireLock = false; this.shootPose = 0; this.landUntil = 0; this.wasGrounded = true;
     this.standingOn = null; this.prevBottom = cy; this.dropUntil = 0; this.dropFrom = null; this.dropBuffer = 0; this.jumpFrom = null; this.sinking = false; this.jumpAt = -999;
-    this.eatReady = 0; this.lastDeck = null; this.chaseMap = null; this.dashUntil = 0; this.dashReady = 0; this.safeUntil = 0; this.safeMax = 0; this.airDash = true; this.jetting = false; this.wallDir = 0; this.wallAt = -999; this.wallLockUntil = 0; this.swingBuffer = 0; this.combo = 0; this.swingsUsed = 0;
+    this.eatReady = 0; this.chaseMap = null; this.dashUntil = 0; this.dashReady = 0; this.safeUntil = 0; this.safeMax = 0; this.airDash = true; this.jetting = false; this.wallDir = 0; this.wallAt = -999; this.wallLockUntil = 0; this.swingBuffer = 0; this.combo = 0; this.swingsUsed = 0;
   }
 
   // ---------- Upgrades ----------
@@ -790,7 +792,6 @@ class Game extends Phaser.Scene {
       }
     }
     this.prevBottom = b.bottom;
-    if (this.standingOn && !this.standingOn[3]) this.lastDeck = this.standingOn; // where enemies jump to
   }
 
   // What flyers can't pass: walls, floors and the closed gate, as [x, y, width, height]
@@ -925,7 +926,7 @@ class Game extends Phaser.Scene {
     return e;
   }
 
-  // Ground enemies walk only as far as the edges of the deck they stand on, or up to a wall in the way. They jump to get further.
+  // Ground enemies walk only as far as the edges of the deck they stand on, or up to a wall in the way.
   standOn(e, deck) {
     const [gx, y, gw] = deck || [0, 0, 0];
     e.deck = deck; e.homeY = y; e.homeX = e.x; e.minX = gx + 18; e.maxX = gx + gw - 18;
@@ -942,64 +943,30 @@ class Game extends Phaser.Scene {
     return Math.abs(p.x - cx) < 60 && Math.abs(p.body.bottom - cy) < 20 && this.now - attacked > 3000;
   }
 
-  // Looks for a deck closer to the player and gets ready to jump there. Bugs also pounce along their own deck.
+  // Ground enemies make low jumps along their own floor, never to another one. Bugs pounce at the player, the others hop closer.
   tryHop(e) {
-    const p = this.player, goal = this.lastDeck, feet = e.homeY, now = this.now;
-    if (!goal || !this.standingOn || now < e.hopAt) return;
+    const now = this.now, dx = this.player.x - e.x, dist = Math.abs(dx), bug = e.type === 'walker';
+    if (this.standingOn !== e.deck || !e.deck || now < e.hopAt) return;
     e.hopAt = now + 300; // think again soon
-    if (this.atCheckpoint()) return;
-    const dx = p.x - e.x, near = (x, y) => Math.abs(p.x - x) + 2 * Math.abs(goal[1] - y);
-    if (goal === e.deck) {
-      const x = Phaser.Math.Clamp(e.x + Math.sign(dx) * 105, e.minX, e.maxX);
-      if (e.type === 'walker' && Math.abs(dx) > 65 && Math.abs(dx) < 130 && Math.abs(x - e.x) > 50 && Math.random() < 0.3) this.startHop(e, x, e.deck);
-      return;
-    }
-    // At most two at a time leave their own deck to hunt the player
-    if (!e.hunting && this.enemies.getChildren().filter(o => o.hunting && o.active && Math.hypot(o.x - p.x, o.y - p.y) < CFG.loseAggro).length >= 2) return;
-    let best = null, score = near(e.x, feet) - 30;
-    PLATFORMS.forEach(q => {
-      const [x, y, w, solid] = q, up = feet - y;
-      if (solid || q === e.deck || w < 96 || up > 100 || up < -200 || (e.id < 0 ? x < ARENA_L - 400 : x + w > GATE_X)) return;
-      let to = Phaser.Math.Clamp(Phaser.Math.Clamp(p.x, e.x - 130, e.x + 130), x + 18, x + w - 18);
-      if (q === goal && Math.abs(to - p.x) < 44) { // lands beside the player, not on top
-        const beside = [p.x - 44, p.x + 44].filter(v => v > x + 18 && v < x + w - 18).sort((a, b) => Math.abs(a - e.x) - Math.abs(b - e.x))[0];
-        if (beside === undefined) return;
-        to = beside;
-      }
-      if (Math.abs(to - e.x) > 150 || e.id < 0 && to < ARENA_L + 20 || near(to, y) >= score || !this.hopClear(e, to, y)) return;
-      best = [to, q]; score = near(to, y);
-    });
-    if (best) { e.hunting = true; this.startHop(e, ...best); }
+    if (this.atCheckpoint() || dist < (bug ? 65 : 130) || dist > (bug ? 130 : 220)) return;
+    const x = Phaser.Math.Clamp(e.x + Math.sign(dx) * (bug ? 105 : 60), e.minX, e.maxX);
+    if (Math.abs(x - e.x) < 40 || Math.random() > 0.3 || !this.hopClear(e, x)) return;
+    e.dir = Math.sign(dx); e.setVelocity(0, 0);
+    e.hop = { from: e.x, x, at: now + 280 }; // crouches and blinks first
   }
 
-  // The arc of a jump: rises a little above the higher of the two decks
-  hopArc(e, y) {
-    const up = e.homeY - y, high = Math.max(up, 0) + 26, rise = Math.sqrt(2 * high / CFG.gravity);
-    return { v: rise * CFG.gravity, time: rise + Math.sqrt(2 * (high - up) / CFG.gravity) };
-  }
-
-  hopClear(e, x, y) {
-    const { v, time } = this.hopArc(e, y), { w, h } = TYPES[e.type];
-    for (let i = 0; i <= 10; i++) {
-      const s = time * i / 10, cx = Phaser.Math.Linear(e.x, x, i / 10), feet = e.homeY - v * s + CFG.gravity * s * s / 2;
-      if (WALLS.some(([wx, wy, ww, wh]) => cx + w / 2 > wx && cx - w / 2 < wx + ww && feet > wy + 1 && feet - h < wy + wh)) return false;
-    }
-    return true;
-  }
-
-  startHop(e, x, deck) {
-    e.dir = Math.sign(x - e.x) || e.dir; e.setVelocity(0, 0);
-    e.hop = { from: e.x, x, deck, y: e.homeY, at: this.now + 280, ...this.hopArc(e, deck[1]) }; // crouches and blinks first
+  hopClear(e, x) { // no wall in the way, overhead included
+    const { w, h } = TYPES[e.type], left = Math.min(e.x, x) - w / 2, right = Math.max(e.x, x) + w / 2;
+    return !WALLS.some(([wx, wy, ww, wh]) => right > wx && left < wx + ww && e.homeY > wy + 1 && e.homeY - h - HOP < wy + wh);
   }
 
   updateHop(e) {
-    const { from, x, deck, y, at, v, time } = e.hop, s = Math.min(time, (this.now - at) / 1000), gap = TYPES[e.type].floorGap;
+    const { from, x, at } = e.hop, time = Math.sqrt(8 * HOP / CFG.gravity), f = Math.min(1, (this.now - at) / 1000 / time);
     e.setVelocity(0, 0);
-    if (s < 0) { e.setAlpha(Math.floor(this.now / 60) % 2 ? 0.5 : 1); return; }
-    e.setPosition(Phaser.Math.Linear(from, x, s / time), y - gap - v * s + CFG.gravity * s * s / 2);
-    if (s < time) return;
-    e.y = deck[1] - gap; e.hop = null; this.standOn(e, deck);
-    e.hopAt = this.now + 900 / LEVEL.speed; e.until = Math.max(e.until, this.now + 250);
+    if (f < 0) { e.setAlpha(Math.floor(this.now / 60) % 2 ? 0.5 : 1); return; }
+    e.setPosition(Phaser.Math.Linear(from, x, f), e.homeY - TYPES[e.type].floorGap - HOP * 4 * f * (1 - f));
+    if (f < 1) return;
+    e.hop = null; e.hopAt = this.now + 900 / LEVEL.speed; e.until = Math.max(e.until, this.now + 250);
   }
 
   hitEnemy(s, e) {
@@ -1075,7 +1042,7 @@ class Game extends Phaser.Scene {
           e.mode = 'move'; e.until = now + 1800 / LEVEL.speed;
         }
       } else {
-        // Chase when the player is near, jumping between decks if needed
+        // Chase when the player is near, without leaving their own floor
         e.chasing = this.state === 'play' && dist < (e.chasing ? CFG.loseAggro : CFG.aggro);
         if (e.chasing) this.tryHop(e);
         if (e.hop) return;
@@ -1186,7 +1153,7 @@ class Game extends Phaser.Scene {
     const p = this.player, now = this.now, rage = b.hp <= LEVEL.bossHealth * LEVEL.rage;
     const next = (mode, ms) => { b.mode = mode; b.until = now + ms; };
     const faceP = () => { b.dir = p.x < b.x ? -1 : 1; };
-    const rest = () => next('walk', (rage ? 550 : 900) / quick / BOSS.pace);
+    const rest = () => next('walk', (rage ? 550 : 900) / quick / LEVEL.pace);
     const aim = o => { const x = b.x + b.dir * 24, y = b.y - 2; this.enemyShot(x, y, this.aimAt(x, y, 170 * quick, no >= 2 && b.left % 2) + o, 1.25); }; // every other shot aims ahead
     b.setAlpha(now < (b.flashUntil || 0) ? 0.5 : 1);
 
@@ -1207,7 +1174,7 @@ class Game extends Phaser.Scene {
         const moves = ['burst', 'spread', 'charge', ...(no >= 2 ? ['slam'] : []), ...(no >= 3 ? ['rain'] : [])].filter(m => m !== b.attack);
         faceP(); b.attack = Phaser.Utils.Array.GetRandom(moves); // never the same one twice in a row
         if (no >= 2 && p.y < b.y - 50 && Math.random() < 0.6) b.attack = 'slam'; // goes after a player up on a platform
-        next('warn', (b.attack === 'charge' ? 700 : 480) * (rage ? 0.8 : 1) / BOSS.pace);
+        next('warn', (b.attack === 'charge' ? 700 : 480) * (rage ? 0.8 : 1) / LEVEL.pace);
       }
     } else if (b.mode === 'warn') {
       b.setVelocityX(0).setAlpha(Math.floor(now / 80) % 2 ? 0.4 : 1);
@@ -1222,31 +1189,31 @@ class Game extends Phaser.Scene {
       }
     } else if (b.mode === 'burst') { // aimed shots, one after another
       b.setVelocityX(0);
-      if (now >= b.shotAt) { faceP(); aim(0); b.shotAt = now + 190 / BOSS.pace; if (--b.left <= 0) rest(); }
+      if (now >= b.shotAt) { faceP(); aim(0); b.shotAt = now + 190 / LEVEL.pace; if (--b.left <= 0) rest(); }
     } else if (b.mode === 'rain') { // bolts fall around the player
       b.setVelocityX(0);
       if (now >= b.shotAt) {
         const x = Phaser.Math.Clamp(p.x + Phaser.Math.Between(-110, 110), ARENA_L + 10, WORLD_W - 10);
         this.enemyShot(x, this.cameras.main.scrollY - 10, Math.PI / 2, 1.3);
-        b.shotAt = now + 170 / BOSS.pace; if (--b.left <= 0) rest();
+        b.shotAt = now + 170 / LEVEL.pace; if (--b.left <= 0) rest();
       }
     } else if (b.mode === 'slam') { // a low leap onto the player
       const f = Math.min(1, (now - b.jumpAt) / (b.until - b.jumpAt));
       b.setVelocity(0, 0).setPosition(Phaser.Math.Linear(b.fromX, b.toX, f), GATE_Y - 40 - Math.sin(f * Math.PI) * 50);
       if (f >= 1) {
         this.cameras.main.shake(200, 0.015);
-        next('stun', (rage ? 350 : 600) / BOSS.pace);
+        next('stun', (rage ? 350 : 600) / LEVEL.pace);
       }
     } else if (b.mode === 'charge') {
       b.setVelocityX(b.dir * quick * 250);
       const past = (b.x - p.x) * b.dir > 110; // overshot the player
       if ((b.dir < 0 && b.x < ARENA_L + 30) || (b.dir > 0 && b.x > WORLD_W - 30) || past || now > b.until) {
         this.cameras.main.shake(200, 0.015);
-        if (--b.passes > 0) { faceP(); next('charge', 2600); } else next('stun', 1000 / quick / BOSS.pace); // turns around when angry
+        if (--b.passes > 0) { faceP(); next('charge', 2600); } else next('stun', 1000 / quick / LEVEL.pace); // turns around when angry
       }
     } else { // stunned: safe to touch, and the best time to hit it
       b.setVelocityX(0);
-      if (now > b.until) next('walk', 500 / BOSS.pace);
+      if (now > b.until) next('walk', 500 / LEVEL.pace);
     }
     b.x = Phaser.Math.Clamp(b.x, ARENA_L + 24, WORLD_W - 24);
     b.setFlipX(b.dir > 0);
@@ -1269,9 +1236,9 @@ class Game extends Phaser.Scene {
     const face = () => { b.dir = dx < 0 ? -1 : 1; };
     const rest = () => { // a saber combo needs time to reset. A boss with both weapons shoots meanwhile
       b.moves++; if (b.saber) b.comboAt = now + BOSS.comboReset;
-      next('stalk', !b.saber ? (rage ? 400 : 700) / quick / BOSS.pace : both ? 200 : BOSS.comboReset);
+      next('stalk', !b.saber ? (rage ? 400 : 700) / quick / LEVEL.pace : both ? 200 : BOSS.comboReset);
     };
-    const windup = ms => { face(); next('windup', ms / quick / BOSS.pace); };
+    const windup = ms => { face(); next('windup', ms / quick / LEVEL.pace); };
     const dash = (dir, closing) => { b.closing = closing; b.keep = b.until; b.dashDir = dir; next('dash', 260); }; // then carries on where it was
     const away = () => p.x < b.x && b.x > WORLD_W - 120 ? -1 : p.x > b.x && b.x < ARENA_L + 120 ? 1 : -b.dir;
     const level = Math.abs(p.y - b.y) < 50; // on the same floor as the player
@@ -1329,8 +1296,8 @@ class Game extends Phaser.Scene {
               else windup(430);
             }
           } else if (dist < 80 && now > b.dodgeAt) { b.dodgeAt = now + 1200; dash(away()); }
-          else if (r < 0.45) { b.left = 3 + (rage ? 2 : 0); b.shotAt = now + 350 / BOSS.pace; next('shots', 9999); }
-          else if (r < 0.75) next('charge-up', 1000 / quick / BOSS.pace);
+          else if (r < 0.45) { b.left = 3 + (rage ? 2 : 0); b.shotAt = now + 350 / LEVEL.pace; next('shots', 9999); }
+          else if (r < 0.75) next('charge-up', 1000 / quick / LEVEL.pace);
           else { b.vy = -430; b.left = 3; b.shotAt = now + 200; next('shots', 9999); } // shoots while jumping
         }
       }
@@ -1366,7 +1333,7 @@ class Game extends Phaser.Scene {
       if (now >= b.shotAt) {
         const x = b.x + b.dir * 30, y = b.y - 3;
         this.enemyShot(x, y, this.aimAt(x, y, 182 * quick, b.left % 2), 1.4); // every other shot aims ahead of you
-        b.shotAt = now + 230 / BOSS.pace; if (--b.left <= 0) rest();
+        b.shotAt = now + 230 / LEVEL.pace; if (--b.left <= 0) rest();
       }
     } else if (b.mode === 'charge-up') { // glows, then fires one big fast shot
       face(); b.setAlpha(Math.floor(now / 60) % 2 ? 0.5 : 1);
