@@ -8,6 +8,8 @@ The goal is to beat all six levels as fast as you can. The clock runs while you 
 
 The online leaderboard is a Firebase Realtime Database. Its address goes in `game/leaderboard.js` and its rules are in `leaderboard-rules.json`. Times come from the players' own computers, so a determined cheater could send a fake one.
 
+Every level also has its own best time and leaderboard. Levels beaten during a full run count. Once you have finished the game, press 1 to 6 on the title screen to play a single level, starting with the upgrades and food you had there in your fastest run.
+
 ## Play
 
 Download the repository and open `game/index.html` in Chrome. There is nothing to install.
@@ -24,8 +26,10 @@ Download the repository and open `game/index.html` in Chrome. There is nothing t
 | Switch between gun and saber | Q |
 | Eat carried food | E |
 | Pause (stops the clock) | Esc |
-| Start a new run | R while paused |
-| Leaderboard | L on the title screen or while paused |
+| Start a new run (or restart a single level) | R while paused |
+| Play a single level | 1 to 6 on the title screen, after finishing the game |
+| Leave a single level | T while paused or after winning |
+| Leaderboard | L on the title screen or while paused, Left / Right for single levels |
 | Music on/off | M |
 
 Speed, jump, dash and weapon settings are at the top of `game/game.js`. Levels and their difficulty are in `game/levels.js`. The original design is in `SPEC.md`.

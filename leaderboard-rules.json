@@ -12,6 +12,20 @@
         "at": { ".validate": "newData.val() === now" },
         "$other": { ".validate": false }
       }
+    },
+    "levels": {
+      "$level": {
+        ".read": true,
+        ".indexOn": ["ms"],
+        "$run": {
+          ".write": "!data.exists() && newData.exists() && $level.matches(/^[1-6]$/)",
+          ".validate": "newData.hasChildren(['name', 'ms', 'at'])",
+          "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12" },
+          "ms": { ".validate": "newData.isNumber() && newData.val() >= 10000 && newData.val() <= 86400000" },
+          "at": { ".validate": "newData.val() === now" },
+          "$other": { ".validate": false }
+        }
+      }
     }
   }
 }

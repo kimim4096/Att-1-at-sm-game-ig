@@ -62,6 +62,12 @@ const showMsg = html => { $('msg').hidden = !html; $('msg').innerHTML = html || 
 const HINTS = {}; // hints already shown
 const clock = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
+// What a level starts with if the fastest run was before the game remembered it: about what most players have by then
+const usualUp = level => {
+  const [health, weapons] = level ? EXPECTED[level - 1] : [0, -2], gun = Math.floor((weapons + 2) * 0.35);
+  return { health, gun, saber: weapons + 2 - gun, speed: Math.min(8, level * 2), drops: health * 2, food: level ? 2 : 0, jetLevel: Math.max(0, level - 2) };
+};
+
 class Game extends Phaser.Scene {
   preload() {
     this.load.setPath('assets/');
@@ -79,12 +85,13 @@ class Game extends Phaser.Scene {
     });
   }
 
-  // Upgrades and totals carry over from one level to the next
+  // Upgrades and totals carry over from one level to the next. solo: playing just this level
   init(data) {
-    this.levelNo = data.level || 0;
+    this.levelNo = data.level || 0; this.solo = !!data.solo;
     this.up = data.up || { health: 0, gun: 0, saber: 0, speed: 0, drops: 0, food: 0 };
     this.up.jet = this.up.jet || this.levelNo > 1; // the jetpack comes from the level 2 boss
     this.up.jetLevel = this.up.jetLevel || 0; this.up.fuel = this.jetpack().fuel; // every level starts with a full tank
+    this.starts = [...(data.starts || []), { ...this.up }]; // what the player had at the start of every level
     this.deaths = data.deaths || 0; this.playTime = data.playTime || 0;
     this.splits = data.splits || []; this.clockOn = true; // the clock stops when a boss dies and starts with the next level
     this.levelTime = 0; this.picks = 0; this.hasSaber = this.levelNo > 0; this.lastSwingAt = -999;
@@ -181,10 +188,23 @@ class Game extends Phaser.Scene {
       pick: [keys(K.ONE, K.NUMPAD_ONE), keys(K.TWO, K.NUMPAD_TWO)],
     };
     this.keys.jet = [this.keys.jump[0]]; // Space jumps, and flies when held. Up and W only jump
-    if (this.levelNo) { this.state = 'play'; this.announceLevel(); }
-    else showMsg('<b>DERELICT</b>\nBeat all six levels as fast as you can!\nCollect gems to open the gate, then beat the boss.\nSmaller mechs drop upgrades. Food heals you, and you can carry some.\nIf you die, you go back to the last checkpoint, as you were then.\n\n' +
+    if (this.levelNo || this.solo) { this.state = 'play'; this.announceLevel(); }
+    else showMsg('<b>DERELICT</b>\nBeat all six levels as fast as you can!\nCollect gems to open the gate, then beat the boss.\nSmaller mechs drop upgrades. Food heals you, and you can carry some.\nIf you die, you go back to the last checkpoint, as you were then.\n' +
       'Move: Arrows or A/D\nJump: Space, Up or W (also off walls)\nDash: Shift or K\nAttack: J or X, Eat food: E\n' +
-      'Drop through a platform: Down + Jump\nPause: Esc, Music: M, Leaderboard: L\nPress Enter to start');
+      'Drop through a platform: Down + Jump\nPause: Esc, Music: M, Leaderboard: L\nPress Enter to start\n' + this.levelMenu());
+  }
+
+  // Single levels open up once the player has finished the whole game
+  levelMenu() {
+    if (!Board.best()) return '<small>Finish the game to unlock single levels</small>';
+    const cells = Board.levelBests().map((b, i) => (i + 1) + ': ' + (b ? Board.time(b.ms) : '--:--'));
+    return '<small>Or press 1-6 to play one level. Your best times:\n' + cells.join('\u00a0\u00a0 ') + '</small>';
+  }
+
+  // Starts one level with what the player had there in their fastest run
+  playLevel(level) {
+    this.input.keyboard.resetKeys(); showMsg(''); $('toast').textContent = '';
+    this.scene.restart({ level, solo: true, up: { ...(Board.loadout(level) || usualUp(level)) } });
   }
 
   announceLevel() {
@@ -1406,23 +1426,29 @@ class Game extends Phaser.Scene {
   }
 
   finishLevel() {
-    this.state = 'win'; this.canRestart = false;
+    this.state = 'win'; this.canRestart = false; this.oldLevelBest = Board.levelDone(this.levelNo, this.levelTime);
     this.player.setAccelerationX(0).setVelocityX(0).setAlpha(1); this.anim('idle'); this.swing = null;
     this.chargeGlow.setVisible(false); this.charge = this.level = 0;
     this.time.delayedCall(this.levelNo > 1 ? 2200 : 300, () => {
-      this.picks = this.levelNo === LEVELS.length - 1 ? 0 : 2; $('toast').textContent = '';
-      if (this.levelNo === LEVELS.length - 1) Board.finish({ ms: this.playTime, deaths: this.deaths, splits: this.splits }, () => this.showClear()); else this.showClear();
+      this.picks = this.solo || this.levelNo === LEVELS.length - 1 ? 0 : 2; $('toast').textContent = '';
+      if (!this.solo && this.levelNo === LEVELS.length - 1) Board.finish({ ms: this.playTime, deaths: this.deaths, splits: this.splits, ups: this.starts }, () => this.showClear()); else this.showClear();
     });
   }
 
   // Between levels: two weapon upgrades, each for either weapon
   showClear() {
+    const old = this.oldLevelBest, faster = !old || Math.round(this.levelTime) < old;
+    const time = '\nLevel time ' + Board.time(this.levelTime) + (!old ? '' : faster ? ', NEW BEST by ' + Board.time(old - this.levelTime) : ', your best ' + Board.time(old));
+    if (this.solo) {
+      this.canRestart = true;
+      return showMsg('<b>LEVEL ' + (this.levelNo + 1) + ' CLEAR</b>' + time + '\nGems ' + this.gems + ' / ' + GEMS.length + ', deaths ' + this.deaths + '\n\nEnter: play it again\nL: leaderboard for this level\nT: title screen');
+    }
     const last = this.levelNo === LEVELS.length - 1, full = k => this.up[k] >= MAX_WEAPON;
     if (full('gun') && full('saber')) this.picks = 0;
     this.canRestart = this.picks === 0;
     const row = (key, kind, label) => key + ': ' + label + '  ' + weaponName(kind, this.up[kind]) + (full(kind) ? ' (best)' : this.picks ? ' > ' + weaponName(kind, this.up[kind] + 1) : '');
     showMsg('<b>' + (last ? 'YOU WIN' : 'LEVEL ' + (this.levelNo + 1) + ' CLEAR') + '</b>' +
-      '\nLevel time ' + Board.time(this.levelTime) + ', run ' + Board.time(this.playTime) + this.versusBest() + '\nGems ' + this.gems + ' / ' + GEMS.length + ', deaths ' + this.deaths +
+      time + '\nRun ' + Board.time(this.playTime) + this.versusBest() + '\nGems ' + this.gems + ' / ' + GEMS.length + ', deaths ' + this.deaths +
       (last ? '\n\nPress Enter to play again' : '\n\n' + (this.picks ? 'Choose ' + this.picks + ' weapon upgrade' + (this.picks > 1 ? 's' : '') + ':' : 'Your weapons:') +
         '\n' + row('1', 'saber', 'Lightsaber') + '\n' + row('2', 'gun', 'Blaster') +
         (this.picks ? '\n\nPress 1 or 2' : '\n\nNext: ' + LEVELS[this.levelNo + 1].name + '\nPress Enter to continue')));
@@ -1462,8 +1488,9 @@ class Game extends Phaser.Scene {
     else if (this.state === 'win' && this.picks > 0) { const [one, two] = this.keys.pick.map(ks => ks.map(k => Phaser.Input.Keyboard.JustDown(k)).some(Boolean)); if (one) this.pick('saber'); else if (two) this.pick('gun'); }
     else if (this.state === 'win' && this.canRestart && start) {
       this.canRestart = false; showMsg('');
+      if (this.solo) return void this.playLevel(this.levelNo);
       const next = this.levelNo + 1;
-      return void this.scene.restart(next < LEVELS.length ? { level: next, up: this.up, deaths: this.deaths, playTime: this.playTime, splits: this.splits } : {});
+      return void this.scene.restart(next < LEVELS.length ? { level: next, up: this.up, deaths: this.deaths, playTime: this.playTime, splits: this.splits, starts: this.starts } : {});
     }
 
     if (this.state === 'play' || this.state === 'dead') this.updateEnemies();
@@ -1602,7 +1629,7 @@ class Game extends Phaser.Scene {
       : 'GEMS ' + this.gems + ' / ' + LEVEL.gemsNeeded + (this.gateOpen ? ' OPEN' : '');
     $('food').textContent = 'FOOD ' + this.up.food + ' / ' + this.maxFood() + (!this.up.food ? '' : this.now < this.eatReady ? '  chewing...' : '  E: +' + this.foodHeal() + ' HP');
     $('fuelBox').hidden = !this.up.jet; $('fuel').style.width = this.up.fuel / this.jetpack().fuel * 100 + '%'; $('fuel').parentNode.style.width = 9 * this.jetpack().fuel / CFG.jetFuel + 'cqw'; // a bigger tank has a longer bar
-    $('time').textContent = 'RUN ' + Board.time(this.playTime).slice(0, -1);
+    $('time').textContent = (this.solo ? 'TIME ' : 'RUN ') + Board.time(this.playTime).slice(0, -1);
     const w = this.weapon();
     $('ammo').textContent = 'LV' + (this.levelNo + 1) + '  ' + w.name;
     $('combo').textContent = w.gun ? '' : 'COMBO ' + '\u25A0'.repeat(Math.max(0, this.swingsLeft())) + '\u25A1'.repeat(this.swingsUsed);
@@ -1633,9 +1660,12 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Enter') Music.start();
   if (e.key === 'm' || e.key === 'M') { Music.setMuted(!Music.muted); $('muted').hidden = !Music.muted; }
   const s = game.scene.scenes[0], paused = game.scene.isPaused(s);
-  if ((e.key === 'l' || e.key === 'L') && (paused || s.state === 'title')) return void Board.show();
-  if ((e.key === 'r' || e.key === 'R') && paused) { s.input.keyboard.resetKeys(); Music.pause(Music.held = false); $('toast').textContent = ''; return void s.scene.restart({}); }
+  const key = e.key.toLowerCase(), cleared = s.solo && s.state === 'win' && s.canRestart; // cleared: the end of a single level
+  if (key === 'l' && (paused || s.state === 'title' || cleared)) return void Board.show(null, s.solo ? s.levelNo + 1 : 0);
+  if (s.state === 'title' && Board.best() && /^[1-6]$/.test(key)) { Music.start(); return void s.playLevel(key - 1); }
+  if (paused && s.solo && key === 'r') { Music.pause(Music.held = false); return void s.playLevel(s.levelNo); }
+  if (paused && key === (s.solo ? 't' : 'r') || cleared && key === 't') { s.input.keyboard.resetKeys(); Music.pause(Music.held = false); $('toast').textContent = ''; return void s.scene.restart({}); }
   if (e.key !== 'Escape') return;
   if (paused) { s.input.keyboard.resetKeys(); s.scene.resume(); showMsg(''); Music.pause(Music.held = false); }
-  else if (s.state === 'play') { s.scene.pause(); showMsg('<b>PAUSED</b>\nYour time is stopped too.\nEsc: resume\nR: start a new run\nL: leaderboard'); Music.pause(Music.held = true); }
+  else if (s.state === 'play') { s.scene.pause(); showMsg('<b>PAUSED</b>\nYour time is stopped too.\nEsc: resume\n' + (s.solo ? 'R: restart this level\nT: title screen' : 'R: start a new run') + '\nL: leaderboard'); Music.pause(Music.held = true); }
 });
