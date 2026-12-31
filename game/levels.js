@@ -95,7 +95,7 @@ const KINDS = { w: 'walker', f: 'flyer', m: 'biped', k: 'knight' };
 const LAYER = 96; // px between the floors of a room, with a step halfway
 
 function build(x, y, o) {
-  const L = { platforms: [], main: [], walls: [], gems: [], enemies: [], food: [], dashes: [], checkpoints: [] };
+  const L = { platforms: [], main: [], walls: [], gems: [], enemies: [], food: [], dashes: [], checkpoints: [], movers: [] };
   let next = 0, owed = 0, floors = 0, crowd = o.crowd[0];
   let left = null; // the room before: how high and how low it reaches
 
@@ -201,7 +201,8 @@ function build(x, y, o) {
       deck(x, y, 160); save(x + 30, y); gem(x + 90, y);
       for (let j = 0; j < k; j++) {
         const ix = x + 256 + j * 192;
-        deck(ix, y, 96); gem(ix + 48, y); L.dashes.push([ix - 96, y]);
+        const island = deck(ix, y, 96); gem(ix + 48, y);
+        if (o.moving) L.movers.push({ deck: island, x: ix, range: 48, phase: j * Math.PI }); L.dashes.push([ix - 96, y]);
         deck(ix, y - 48, 64, false); deck(ix + 32, y - 96, 64, false); deck(ix, y - 144, 64, false);
         gem(ix + 64, y - 96); gem(ix + 32, y - 144);
         if (j % 2) L.food.push([ix + 32, y - 144]);
@@ -272,6 +273,7 @@ const plan = (rooms, o) => {
 // crowd: enemies per floor in the first room and in the last. layers: floors in a room. steps: ledges in towers and wells (9, 13 or 17).
 // boss kinds: mech, saber or gun (fight like the player), or both (switches weapons).
 // calm: only its attacks hurt, not its body. waves: sends waves along the floor in a second phase, at half health.
+// moving: the islands in L rooms slide from side to side.
 // To add a level, copy a line and change the letters.
 const LEVELS = [
   { name: 'DERELICT DECKS', boss: { kind: 'mech', name: 'GUARDIAN MECH' }, damage: 1, health: 1, speed: 1, bossHealth: 200, bossDamage: 1, pace: 1, rage: 0.35, roof: 0, ...level1 },
@@ -280,22 +282,23 @@ const LEVELS = [
   { name: 'THE OUTER HULL', boss: { kind: 'mech', name: 'GUARDIAN MECH II', calm: true }, damage: 2, health: 2.7, speed: 1.15, bossHealth: 3000, bossDamage: 3, pace: 1.2, rage: 0.5, roof: 640,
     ...plan('CAFLTVAC', { foes: 'mwkfmw', crowd: [1.3, 1.7], layers: 5, steps: 9, leaps: 2 }) },
   { name: 'THE FOUNDRY', boss: { kind: 'gun', name: 'THE WHITE TROOPER' }, damage: 4, health: 4.6, speed: 1.3, bossHealth: 1400, bossDamage: 5, pace: 1.35, rage: 0.6, roof: -900, haze: 0x702808,
-    ...plan('TAVCLFAC', { foes: 'mkwfwk', crowd: [1.5, 1.9], layers: 6, steps: 13, leaps: 2 }) },
+    ...plan('TAVCLFAC', { foes: 'mkwfwk', crowd: [1.5, 1.9], layers: 6, steps: 13, leaps: 2, moving: true }) },
   { name: 'THE CORE', boss: { kind: 'saber', name: 'THE VIOLET BLADE', color: 0xa040ff, slash: 5, waves: true }, damage: 6, health: 6.5, speed: 1.4, bossHealth: 9800, bossDamage: 9, pace: 1.35, rage: 0.7, roof: -99999, haze: 0x501060,
-    ...plan('ACFTLAVCT', { foes: 'kwmfwk', crowd: [1.7, 2.2], layers: 6, steps: 13, leaps: 2 }) },
+    ...plan('ACFTLAVCT', { foes: 'kwmfwk', crowd: [1.7, 2.2], layers: 6, steps: 13, leaps: 2, moving: true }) },
   { name: 'NO RETURN', boss: { kind: 'both', name: 'THE DARK MARINE', color: 0, slash: 6 }, damage: 8, health: 9, speed: 1.5, bossHealth: 6300, bossDamage: 10, pace: 1.35, rage: 1, roof: 640, haze: 0x700818, final: true,
-    ...plan('CAVTLFACVT', { foes: 'kwfmkwfwk', crowd: [1.8, 2.3], layers: 7, steps: 17, leaps: 3 }) },
+    ...plan('CAVTLFACVT', { foes: 'kwfmkwfwk', crowd: [1.8, 2.3], layers: 7, steps: 17, leaps: 3, moving: true }) },
 ];
 // Fuel cans for the jetpack: only a few, spread evenly along the level on floors with room for one
+const still = (l, deck) => !l.movers.some(m => m.deck === deck);
 const fuelSpots = (l, count) => {
-  const free = l.platforms.filter(([x, y, w, solid]) => !solid && w >= 64 && x + w < l.gateX - 400).flatMap(([x, y, w]) => [0.3, 0.5, 0.7].map(f => [Math.round(x + w * f), y]))
+  const free = l.platforms.filter(d => still(l, d)).filter(([x, y, w, solid]) => !solid && w >= 64 && x + w < l.gateX - 400).flatMap(([x, y, w]) => [0.3, 0.5, 0.7].map(f => [Math.round(x + w * f), y]))
     .filter(([x, y]) => [...l.gems, ...l.food, ...l.checkpoints].every(([gx, gy]) => Math.abs(gx - x) > 22 || Math.abs(gy - y) > 30)
       && l.walls.every(([wx, wy, ww, wh]) => x < wx - 12 || x > wx + ww + 12 || y <= wy || y - 24 >= wy + wh));
   return Array.from({ length: count }, (_, i) => { const at = l.gateX * (i + 1) / (count + 1); return free.reduce((a, b) => (Math.abs(b[0] - at) < Math.abs(a[0] - at) ? b : a)); });
 };
 // Air vents, as [x, floor, height of the stream]: spread along the level, each blowing up past a floor a few steps higher
 const ventSpots = (l, count) => {
-  const floors = l.platforms.filter(([x, , w, solid]) => !solid && x + w < l.gateX - 400), spots = [];
+  const floors = l.platforms.filter(d => still(l, d)).filter(([x, , w, solid]) => !solid && x + w < l.gateX - 400), spots = [];
   floors.filter(f => f[2] >= 96).forEach(([x, y, w]) => {
     for (let vx = x + 28; vx <= x + w - 28; vx += 16) floors.forEach(([qx, qy, qw]) => {
       const h = y - qy + 44, side = Math.max(qx - vx, vx - qx - qw); // side: how far beside the stream the higher floor is
@@ -313,18 +316,57 @@ const ventSpots = (l, count) => {
   }
   return picked;
 };
+// Lasers, as [x, floor, height, delay]: on wide floors along the way, away from flags, vents, food and the ends of the floor
+const laserSpots = (l, count) => {
+  const spots = [];
+  l.main.filter(d => still(l, d) && d[2] >= 256 && d[0] + d[2] < l.gateX - 400).forEach(([x, y, w]) => {
+    for (let lx = x + 100; lx <= x + w - 100; lx += 20) {
+      const above = l.platforms.filter(([px, py, pw]) => py < y && lx > px - 10 && lx < px + pw + 10).map(p => y - p[1] - 24), h = Math.min(100, ...above);
+      if (h < 60 || l.walls.some(([wx, wy, ww, wh]) => lx > wx - 40 && lx < wx + ww + 40 && wy < y && wy + wh > y - h)) continue;
+      if ([...l.checkpoints, ...l.vents, ...l.food, ...l.fuel].some(([ox, oy]) => Math.abs(ox - lx) < 80 && Math.abs(oy - y) < 60)) continue;
+      spots.push([lx, y, h]);
+    }
+  });
+  const picked = [];
+  for (let i = 0; i < count; i++) {
+    const at = l.gateX * (i + 1) / (count + 1), free = spots.filter(s => picked.every(p => Math.hypot(p[0] - s[0], p[1] - s[1]) > 250));
+    if (free.length) picked.push([...free.reduce((a, b) => (Math.abs(b[0] - at) < Math.abs(a[0] - at) ? b : a)), i * 700]);
+  }
+  return picked;
+};
 LEVELS.forEach((l, i) => { l.gemsNeeded = Math.round(l.gems.length * 0.45); 
   l.fuel = i < 2 ? [] : [...fuelSpots(l, 3 + Math.floor(i / 2)), [l.gateX - 40, l.gateY]]; // none before the jetpack; the last one is right before the boss
   l.vents = ventSpots(l, 5 + Math.floor(i / 2));
+  l.lasers = i < 3 ? [] : laserSpots(l, i * 2 - 2); // 4, 6 and 8 of them in the last three levels
 });
 
+// ---------- Difficulty ----------
+// score: the final time is multiplied by this for the leaderboard. health: extra health for the player.
+// The rest multiplies what the level has. Easy has fewer small enemies, hard has more.
+const MODES = {
+  easy: { score: 4, health: 5, foes: 0.7, damage: 0.6, speed: 0.85, boss: 0.6, pace: 0.8, about: '10 health, fewer and weaker enemies. Final time x4' },
+  normal: { score: 1, health: 0, foes: 1, damage: 1, speed: 1, boss: 1, pace: 1, about: 'the usual game' },
+  hard: { score: 0.5, health: -2, foes: 1.25, damage: 1.15, speed: 1.06, boss: 1.1, pace: 1.05, about: '3 health, more and stronger enemies. Final time /2' },
+};
+
+// ---------- Medals ----------
+// Gold needs a final time under this many seconds, silver under one and a half times that. Bronze is for beating the level.
+const GOLD = [150, 140, 135, 135, 190, 275];
+const medal = (level, ms) => (ms < GOLD[level] * 1000 ? 'GOLD' : ms < GOLD[level] * 1500 ? 'SILVER' : 'BRONZE');
+
 // Filled in by loadLevel, so the rest of the game can use them directly
-let LEVEL, PLATFORMS, WALLS, GEMS, ENEMIES, FOOD, FUEL, VENTS, CHECKPOINTS, GATE_X, GATE_Y, ARENA_L, WORLD_W, WORLD_TOP, ROOF;
+let LEVEL, PLATFORMS, WALLS, GEMS, ENEMIES, FOOD, FUEL, VENTS, CHECKPOINTS, MOVERS, LASERS, GATE_X, GATE_Y, ARENA_L, WORLD_W, WORLD_TOP, ROOF;
 const WORLD_H = 690; // the bottom edge
-function loadLevel(n) {
-  LEVEL = LEVELS[n];
+function loadLevel(level, mode = 'normal') {
+  const m = MODES[mode], hits = n => Math.max(1, Math.round(n * m.damage));
+  LEVEL = { ...level, health: level.health * m.foes, speed: level.speed * m.speed, damage: hits(level.damage),
+    bossHealth: Math.round(level.bossHealth * m.boss), bossDamage: hits(level.bossDamage), pace: level.pace * m.pace };
+  MOVERS = LEVEL.movers || []; LASERS = LEVEL.lasers || [];
   ({ walls: WALLS, gems: GEMS, enemies: ENEMIES, food: FOOD, fuel: FUEL, vents: VENTS, checkpoints: CHECKPOINTS, gateX: GATE_X, gateY: GATE_Y, arenaL: ARENA_L, width: WORLD_W, top: WORLD_TOP } = LEVEL);
   ROOF = Math.max(LEVEL.roof, WORLD_TOP);
+  if (mode === 'easy') ENEMIES = ENEMIES.filter(([type], i) => type === 'biped' || i % 3 !== 2); // mechs stay, because they drop upgrades
+  if (mode === 'hard') ENEMIES = [...ENEMIES, ...ENEMIES.filter(([type], i) => (type === 'walker' || type === 'knight') && i % 2 === 0).map(([type, x, y, range]) => [type, x + 40, y, range])
+    .filter(([, x, y]) => LEVEL.platforms.some(([px, py, pw]) => py === y && x > px + 20 && x < px + pw - 20) && WALLS.every(([wx, wy, ww, wh]) => x < wx - 20 || x > wx + ww + 20 || y <= wy || y - 40 >= wy + wh))];
   PLATFORMS = [...LEVEL.platforms, ...WALLS.map(([x, y, w]) => [x, y, w, 'solid'])]; // walls can be stood on
 }
-loadLevel(0);
+loadLevel(LEVELS[0]);

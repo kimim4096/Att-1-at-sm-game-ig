@@ -57,7 +57,19 @@ const HOP = 20; // how high ground enemies jump. Floors are at least 48 apart, s
 const FLYER = { hw: 11, hh: 10, cell: 8, size: 100 }; // half width and height for bumping into things; squares of the map they find their way with
 
 const $ = id => document.getElementById(id);
-const showMsg = html => { $('msg').hidden = !html; $('msg').innerHTML = html || ''; };
+const showMsg = html => { $('msg').hidden = !html; $('msg').innerHTML = '<div>' + (html || '') + '</div>'; };
+
+// Suits for the marine. paint: colors laid over the picture, with the blend mode to use. They only change how you look
+const SUITS = [
+  { name: 'CLASSIC', paint: [] },
+  { name: 'ICE', how: 'finish the game', paint: [['hue', '#30b0ff']] },
+  { name: 'TOXIC', how: 'beat a level without dying', paint: [['hue', '#50e030']] },
+  { name: 'ROYAL', how: 'get gold in all six levels', paint: [['hue', '#a040ff']] },
+  { name: 'SHADOW', how: 'finish the game on hard', paint: [['saturation', '#808080'], ['multiply', '#70707c']] },
+];
+const suitsOpen = () => [true, !!Board.best(), !!Board.load('flawless', false), Board.levelBests().every((b, i) => b && medal(i, b.ms) === 'GOLD'), !!Board.load('hard-win', false)];
+const LASER = { every: 3600, on: 1300, warn: 600 }; // ms: one round, how long it burns, how long it blinks first
+const GHOST = { step: 50, most: 24000 }; // ms between the remembered positions of a run, and how many are kept
 
 const HINTS = {}; // hints already shown
 const clock = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -75,9 +87,10 @@ class Game extends Phaser.Scene {
     this.load.image('tiles', 'tiles.png');
     this.load.image('bullet', 'bullet.png');
     const sheet = (k, w, h) => this.load.spritesheet(k, k + '.png', { frameWidth: w, frameHeight: h });
-    sheet('marine', 75, 48); sheet('walker', 57, 42); sheet('flyer', 83, 64); sheet('biped', 80, 64); sheet('mech', 96, 80);
+    this.load.image('marine-src', 'marine.png'); this.load.image('marine-saber-src', 'marine-saber.png');
+    sheet('walker', 57, 42); sheet('flyer', 83, 64); sheet('biped', 80, 64); sheet('mech', 96, 80);
     sheet('charged', 63, 48); sheet('bolt', 48, 32); sheet('hit', 32, 32); sheet('boom', 48, 48); sheet('gems', 16, 16); sheet('ship', 106, 77);
-    sheet('marine-saber', 75, 48); sheet('bubble', 51, 47); sheet('knight', 75, 48); sheet('knight-gun', 75, 48); sheet('trooper', 75, 48);
+    sheet('bubble', 51, 47); sheet('knight', 75, 48); sheet('knight-gun', 75, 48); sheet('trooper', 75, 48);
     [0, 1, 2, 3, 4, 5, 6].forEach(i => {
       this.load.spritesheet('swing0-' + i, 'slash-horizontal-' + i + '.png', { frameWidth: 65, frameHeight: 40 });
       this.load.spritesheet('swing1-' + i, 'slash-upward-' + i + '.png', { frameWidth: 52, frameHeight: 56 });
@@ -85,28 +98,33 @@ class Game extends Phaser.Scene {
     });
   }
 
-  // Upgrades and totals carry over from one level to the next. solo: playing just this level
+  // Upgrades and totals carry over from one level to the next. solo: playing just this level. go: skips the title screen
   init(data) {
-    this.levelNo = data.level || 0; this.solo = !!data.solo;
+    const saved = Board.load('mode', 'normal');
+    this.levelNo = data.level || 0; this.mode = data.tutorial || !MODES[saved] ? 'normal' : saved; this.tutorial = !!data.tutorial; this.solo = !!data.solo || this.tutorial; this.go = !!data.go;
+    this.lesson = { no: 0 };
     this.up = data.up || { health: 0, gun: 0, saber: 0, speed: 0, drops: 0, food: 0 };
     this.up.jet = this.up.jet || this.levelNo > 1; // the jetpack comes from the level 2 boss
     this.up.jetLevel = this.up.jetLevel || 0; this.up.fuel = this.jetpack().fuel; // every level starts with a full tank
     this.starts = [...(data.starts || []), { ...this.up }]; // what the player had at the start of every level
     this.deaths = data.deaths || 0; this.playTime = data.playTime || 0;
     this.splits = data.splits || []; this.clockOn = true; // the clock stops when a boss dies and starts with the next level
-    this.levelTime = 0; this.picks = 0; this.hasSaber = this.levelNo > 0; this.lastSwingAt = -999;
-    loadLevel(this.levelNo);
+    this.levelTime = 0; this.levelDeaths = this.deaths; this.picks = 0; this.hasSaber = this.levelNo > 0; this.lastSwingAt = -999;
+    loadLevel(this.tutorial ? TUTORIAL : LEVELS[this.levelNo], this.mode);
+    this.suitsBefore = null; this.path = []; // where the player was, for the ghost of a later run
+    const ghost = this.solo && !this.tutorial && Board.load('ghost-' + this.mode + '-' + (this.levelNo + 1), null);
+    this.ghostPath = ghost ? ghost.path.split(' ').map(p => p.split(',').map(Number)) : null;
   }
 
   create() {
-    this.makeAnims(); this.makeIcons(); this.buildMap();
+    this.wearSuit(); this.makeAnims(); this.makeIcons(); this.buildMap();
     this.now = 0; this.state = 'title'; this.gems = 0; this.checkpoint = 0;
     this.dropped = new Set(); this.useGun = this.levelNo === 0; this.swing = null; this.canRestart = false;
     this.boss = null; this.bossActive = false; this.gateOpen = false;
 
     this.buildBackdrop();
     this.buildPlatforms(); this.buildWalls();
-    this.buildGate();
+    this.buildGate(); this.buildDoors();
     this.gemGroup = this.physics.add.group({ allowGravity: false });
     this.gemsTaken = new Set(); this.foodTaken = new Set(); this.foodDue = []; this.pile = 0; this.fuelTaken = new Set();
     this.spawnGems();
@@ -127,6 +145,7 @@ class Game extends Phaser.Scene {
     p.setMaxVelocity(CFG.dashSpeed, CFG.maxFall);
     this.setCrouch(false);
     this.resetPlayer();
+    this.ghostRunner = this.add.sprite(0, 0, 'marine', 0).setDepth(4.8).setAlpha(0.35).setVisible(false);
     this.shadow = this.add.ellipse(0, 0, 18, 4, 0x000000, 0.45).setDepth(3); // marks the landing spot
 
     this.enemies = this.physics.add.group({ allowGravity: false });
@@ -174,7 +193,7 @@ class Game extends Phaser.Scene {
     this.slash = this.add.sprite(0, 0, 'swing0-0').setDepth(6).setVisible(false);
     this.slash.on('animationcomplete', () => this.slash.setVisible(false));
 
-    this.bars = this.add.graphics().setDepth(8); this.air = this.add.graphics().setDepth(2.5);
+    this.bars = this.add.graphics().setDepth(8); this.air = this.add.graphics().setDepth(2.5); this.beams = this.add.graphics().setDepth(4.6);
     this.chargeGlow = this.add.sprite(0, 0, 'charged', 0).setDepth(6).setVisible(false);
     this.physics.world.setBounds(0, WORLD_TOP - 200, WORLD_W, WORLD_H - WORLD_TOP + 400);
     this.cameras.main.setBounds(0, WORLD_TOP, WORLD_W, WORLD_H - WORLD_TOP).startFollow(p, true, 0.15, 0.15);
@@ -188,17 +207,106 @@ class Game extends Phaser.Scene {
       pick: [keys(K.ONE, K.NUMPAD_ONE), keys(K.TWO, K.NUMPAD_TWO)],
     };
     this.keys.jet = [this.keys.jump[0]]; // Space jumps, and flies when held. Up and W only jump
-    if (this.levelNo || this.solo) { this.state = 'play'; this.announceLevel(); }
+    if (this.levelNo || this.solo || this.go) { this.state = 'play'; showMsg(''); if (!this.tutorial) this.announceLevel(); }
     else showMsg('<b>DERELICT</b>\nBeat all six levels as fast as you can!\nCollect gems to open the gate, then beat the boss.\nSmaller mechs drop upgrades. Food heals you, and you can carry some.\nIf you die, you go back to the last checkpoint, as you were then.\n' +
-      'Move: Arrows or A/D\nJump: Space, Up or W (also off walls)\nDash: Shift or K\nAttack: J or X, Eat food: E\n' +
-      'Drop through a platform: Down + Jump\nPause: Esc, Music: M, Leaderboard: L\nPress Enter to start\n' + this.levelMenu());
+      'Move: Arrows or A/D, Jump: Space, Up or W\nDash: Shift or K, Attack: J or X, Eat food: E\n' +
+      'Drop through a platform: Down + Jump\nPause: Esc, Music: M, Leaderboard: L\n<i>\u25C0 ' + this.mode.toUpperCase() + ' \u25B6</i>  ' + MODES[this.mode].about + '\n<i>Enter: start the game    T: tutorial</i>\n' + this.suitMenu() + '\n' + this.levelMenu());
   }
 
   // Single levels open up once the player has finished the whole game
   levelMenu() {
     if (!Board.best()) return '<small>Finish the game to unlock single levels</small>';
-    const cells = Board.levelBests().map((b, i) => (i + 1) + ': ' + (b ? Board.time(b.ms) : '--:--'));
+    const cells = Board.levelBests().map((b, i) => (b ? '<u class="' + medal(i, b.ms) + '">\u25CF</u>' : '') + (i + 1) + ': ' + (b ? Board.time(b.ms) : '--:--'));
     return '<small>Or press 1-6 to play one level. Your best times:\n' + cells.join('\u00a0\u00a0 ') + '</small>';
+  }
+
+  // ---------- Suits ----------
+  // The marine's pictures are painted onto canvases, so changing suit needs no other changes
+  wearSuit() {
+    const open = suitsOpen(), wanted = Board.load('suit', 0);
+    this.suit = open[wanted] ? wanted : 0;
+    ['marine', 'marine-saber'].forEach(key => {
+      const img = this.textures.get(key + '-src').getSourceImage();
+      if (!this.textures.exists(key)) {
+        const t = this.textures.createCanvas(key, img.width, img.height), across = Math.floor(img.width / 75);
+        for (let i = 0; i < across * Math.floor(img.height / 48); i++) t.add(i, 0, i % across * 75, Math.floor(i / across) * 48, 75, 48);
+      }
+      const g = this.textures.get(key).getContext(), draw = blend => { g.globalCompositeOperation = blend; g.drawImage(img, 0, 0); };
+      g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, img.width, img.height); draw('source-over');
+      SUITS[this.suit].paint.forEach(([blend, color]) => { g.globalCompositeOperation = blend; g.fillStyle = color; g.fillRect(0, 0, img.width, img.height); });
+      draw('destination-in'); // keeps the paint inside the marine
+      g.globalCompositeOperation = 'source-over';
+      const source = this.textures.get(key).source[0], turn = source.turn = (source.turn || 0) + 1; // a finished bitmap draws faster than a canvas
+      source.image = g.canvas;
+      if (window.createImageBitmap) createImageBitmap(g.canvas).then(b => { if (source.turn === turn) source.image = b; }, () => {});
+    });
+  }
+
+  suitMenu() {
+    const open = suitsOpen(), next = SUITS.find((s, i) => !open[i]);
+    return '<small>C: suit ' + SUITS[this.suit].name + ' (you have ' + open.filter(Boolean).length + ' of ' + SUITS.length + (next ? ', next: ' + next.how : '') + ')</small>';
+  }
+
+  nextSuit() {
+    const open = suitsOpen();
+    let i = this.suit;
+    do i = (i + 1) % SUITS.length; while (!open[i]);
+    Board.save('suit', i); this.scene.restart({});
+  }
+
+  nextMode(turn) {
+    const all = Object.keys(MODES);
+    Board.save('mode', all[(all.indexOf(this.mode) + turn + all.length) % all.length]); this.scene.restart({});
+  }
+
+  score(ms) { return ms * MODES[this.mode].score; } // the final time, which counts for the leaderboard
+  // The clock's time, and what it becomes on easy or hard
+  scoreText(ms) { return Board.time(ms) + (this.mode === 'normal' ? '' : (this.mode === 'easy' ? ' x4' : ' /2') + ' (' + this.mode + ') = ' + Board.time(this.score(ms))); }
+
+  // ---------- Ghost of your best run ----------
+  recordPath() {
+    const p = this.player;
+    while (this.path.length * GHOST.step <= this.levelTime && this.path.length < GHOST.most) this.path.push([Math.round(p.x), Math.round(p.y), p.frame.name * 4 + (p.texture.key === 'marine' ? 0 : 2) + (p.flipX ? 1 : 0)].join());
+  }
+
+  savePath() {
+    const key = 'ghost-' + this.mode + '-' + (this.levelNo + 1), old = Board.load(key, null);
+    if (this.path.length < GHOST.most && (!old || this.levelTime < old.ms)) Board.save(key, { ms: this.levelTime, path: this.path.join(' ') });
+  }
+
+  drawGhost() {
+    const path = this.ghostPath, at = this.levelTime / GHOST.step, i = Math.floor(at), a = path && path[i], b = path && path[i + 1];
+    this.ghostRunner.setVisible(!!b && (this.state === 'play' || this.state === 'dead'));
+    if (!b) return;
+    const f = Math.hypot(b[0] - a[0], b[1] - a[1]) > 60 ? 0 : at - i; // does not slide back to a checkpoint
+    this.ghostRunner.setPosition(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f).setTexture(a[2] & 2 ? 'marine-saber' : 'marine', a[2] >> 2).setFlipX(!!(a[2] & 1));
+  }
+
+  // ---------- Moving platforms and lasers ----------
+  moveDecks() {
+    MOVERS.forEach(m => {
+      const x = m.x + Math.sin(this.now / 800 + m.phase) * m.range, dx = x - m.deck[0];
+      m.deck[0] = x; m.parts.forEach(o => { o.x += dx; });
+      if (this.standingOn === m.deck) this.player.x += dx;
+    });
+  }
+
+  laserAt(delay) { // on, warn or off
+    const t = (this.now + delay) % LASER.every;
+    return t < LASER.on ? 'on' : t > LASER.every - LASER.warn ? 'warn' : 'off';
+  }
+
+  updateLasers() {
+    const g = this.beams.clear(), cam = this.cameras.main, b = this.player.body;
+    LASERS.forEach(([x, y, h, delay]) => {
+      if (Math.abs(x - cam.scrollX - VIEW_W / 2) > VIEW_W / 2 + 30 || y < cam.scrollY || y - h > cam.scrollY + VIEW_H) return;
+      const now = this.laserAt(delay);
+      g.fillStyle(0x2a2a34).fillRect(x - 8, y - h - 8, 16, 8).fillRect(x - 8, y - 3, 16, 4).fillStyle(now === 'off' ? 0x5fe08a : 0xff5a3c).fillRect(x - 3, y - h - 5, 6, 3);
+      if (now === 'warn' && Math.floor(this.now / 80) % 2) g.fillStyle(0xff5a3c, 0.5).fillRect(x - 1, y - h, 2, h);
+      if (now !== 'on') return;
+      g.fillStyle(0xff3a2a, 0.35).fillRect(x - 7, y - h, 14, h).fillStyle(0xffd0c0).fillRect(x - 2, y - h, 4, h);
+      if (this.state === 'play' && b.right > x - 4 && b.x < x + 4 && b.bottom > y - h && b.y < y) this.hurt(x);
+    });
   }
 
   // Starts one level with what the player had there in their fastest run
@@ -206,6 +314,13 @@ class Game extends Phaser.Scene {
     this.input.keyboard.resetKeys(); showMsg(''); $('toast').textContent = '';
     this.scene.restart({ level, solo: true, up: { ...(Board.loadout(level) || usualUp(level)) } });
   }
+
+  playTutorial() {
+    this.input.keyboard.resetKeys(); showMsg(''); $('toast').textContent = '';
+    this.scene.restart({ tutorial: true });
+  }
+
+  replay() { if (this.tutorial) this.playTutorial(); else this.playLevel(this.levelNo); }
 
   announceLevel() {
     this.toast('LEVEL ' + (this.levelNo + 1) + ': ' + LEVEL.name + '\nCollect ' + LEVEL.gemsNeeded + ' gems' +
@@ -304,13 +419,15 @@ class Game extends Phaser.Scene {
 
   // ---------- Level ----------
   buildPlatforms() {
+    MOVERS.forEach(m => { m.deck[0] = m.x; });
     // Cut the long beam and small crates out of the tileset image
     const t = this.textures.get('tiles');
     if (!t.has('beam')) {
       t.add('beam', 0, 112, 103, 96, 57); t.add('beamMoss', 0, 112, 16, 96, 80);
       t.add('crate', 0, 64, 121, 32, 23); t.add('vent', 0, 32, 25, 32, 23); t.add('strut', 0, 66, 144, 28, 32);
     }
-    PLATFORMS.forEach(([x, y, w, solid], n) => {
+    PLATFORMS.forEach((deck, n) => {
+      const [x, y, w, solid] = deck, mover = MOVERS.find(m => m.deck === deck), before = this.children.length;
       const depth = y / 1000; // lower decks are drawn over the legs of the ones above
       for (let dx = 0, i = 0; dx < w; i++) {
         if (w - dx >= 96) {
@@ -324,6 +441,9 @@ class Game extends Phaser.Scene {
           dx += 32;
         }
       }
+      if (!mover) return;
+      this.add.rectangle(x + 4, y + 20, w - 8, 3, 0x30c8e8).setOrigin(0).setDepth(depth); // a glowing edge marks the ones that move
+      mover.parts = this.children.list.slice(before);
     });
   }
 
@@ -343,6 +463,81 @@ class Game extends Phaser.Scene {
   buildGate() {
     this.gate = this.add.rectangle(GATE_X, GATE_Y, 12, 400, 0x6b5a3a).setOrigin(0.5, 1).setStrokeStyle(1, 0xffb347).setDepth(4);
     this.physics.add.existing(this.gate, true);
+  }
+
+  // ---------- Tutorial ----------
+  buildDoors() {
+    this.doors = this.tutorial ? LESSONS.slice(1).map((_, i) => this.add.rectangle((i + 1) * ROOM, GROUND, 8, 400, 0x48b8ff, 0.45).setOrigin(0.5, 1).setStrokeStyle(1, 0xa8f4ff).setDepth(4)) : [];
+  }
+
+  moveDoor(i, open) {
+    if (this.doors[i]) this.tweens.add({ targets: this.doors[i], y: open ? GROUND - 420 : GROUND, duration: 300 });
+  }
+
+  // The part of the level the player can be in: the room of this lesson, and the next one once it is done
+  lessonEdges() {
+    const { no, done } = this.lesson, last = no === LESSONS.length - 1;
+    return [no * ROOM + 15, last ? Infinity : (no + 1) * ROOM + (done ? 60 : -15)];
+  }
+
+  startLesson(no) {
+    const L = LESSONS[no], p = this.player, t = this.lesson = { no, x: no * ROOM, kills: 0, charge: 0, dodged: 0, crossed: 0, dashHits: 0, blocks: 0, sides: new Map(), foesAt: 0 };
+    this.moveDoor(no - 1, false);
+    this.enemies.clear(true, true); this.enemyShots.clear(true, true);
+    this.hasSaber = this.hasSaber || no >= LESSONS.findIndex(l => l.name === 'LIGHTSABER');
+    this.hp = this.maxHp(); this.dropFrom = null; this.chargeStart = null; this.swingsUsed = 0;
+    if (L.start) L.start(this, t);
+    t.gems = this.gems; t.gun = this.useGun; t.on = true;
+    if (L.foes) this.lessonFoes();
+  }
+
+  lessonFoes() {
+    const { no, x } = this.lesson, L = LESSONS[no];
+    L.foes.forEach(([type, at, range]) => {
+      const e = this.spawnEnemy([type, x + at, type === 'flyer' ? GROUND - 70 : GROUND, range], -1);
+      e.minX = x + at - range; e.maxX = x + at + range;
+      if (L.calm) e.until = e.hopAt = Infinity;
+    });
+  }
+
+  updateLesson() {
+    const t = this.lesson, L = LESSONS[t.no], p = this.player, now = this.now;
+    if (!t.on) this.startLesson(t.no);
+    else if (t.done) { if (p.x > (t.no + 1) * ROOM + 22) this.startLesson(t.no + 1); return; }
+    const t2 = this.lesson;
+    this.enemyShots.getChildren().forEach(s => { // shots that went past
+      if (!s.past && (s.x - p.x) * s.body.velocity.x > 0 && Math.abs(s.x - p.x) > 16) { s.past = true; t2.dodged++; }
+    });
+    this.enemies.getChildren().forEach(e => { // dashed from one side to the other without a scratch
+      const side = Math.sign(p.x - e.x), was = t2.sides.get(e);
+      if (was && side && side !== was && now < this.safeUntil && now >= this.invulnUntil) t2.crossed++;
+      if (side) t2.sides.set(e, side);
+    });
+    if (L.name === 'JETPACK' && this.standingOn && this.up.fuel < this.jetpack().fuel / 2) this.up.fuel = this.jetpack().fuel; // practice as often as you like
+    if (L.name === 'LIGHTSABER') t2.kills = Math.min(t2.kills, 2);
+    if (L.done(this, t2)) return this.endLesson('NICE!');
+    if (L.foes && !this.enemies.getChildren().some(e => e.active)) { // send in new ones
+      if (!t2.foesAt) t2.foesAt = now + 1200; else if (now > t2.foesAt) { t2.foesAt = 0; this.lessonFoes(); }
+    }
+  }
+
+  endLesson(praise) {
+    const t = this.lesson;
+    if (!t.on || t.done || t.no === LESSONS.length - 1) return;
+    t.done = true; t.praise = praise; this.hp = this.maxHp();
+    this.enemies.getChildren().slice().forEach(e => { this.fx('boom', e.x, e.y); e.destroy(); });
+    this.enemyShots.clear(true, true); this.moveDoor(t.no, true);
+  }
+
+  lessonText() {
+    const t = this.lesson, L = LESSONS[t.no], n = L.count && t.on && !t.done ? L.count(this, t) : null;
+    let cue = ''; // tells the player the right moment, early enough to react
+    if (t.on && !t.done && L.name === 'BLOCK' && this.enemies.getChildren().some(e => e.mode === 'windup' && e.until - this.now < 240 || e.mode === 'slash' && !e.struck)) cue = 'SWING NOW!';
+    if (t.on && !t.done && L.name === 'DODGE' && this.enemyShots.getChildren().some(s => !s.past && Math.abs(s.x - this.player.x) < 90)) cue = 'JUMP NOW!';
+    else if (t.on && !t.done && L.name === 'DODGE' && this.enemies.getChildren().some(e => Math.abs(e.x - this.player.x) > 190)) cue = 'Walk closer to the mech';
+    const last = t.no === LESSONS.length - 1;
+    return '<b>' + (t.no + 1) + '/' + LESSONS.length + '  ' + L.name + (n ? '  ' + Math.min(...n) + ' of ' + n[1] : '') + '</b>\n' +
+      (t.done ? '<i>' + t.praise + ' The door is open. Go right!</i>' : cue ? '<i>' + cue + '</i>\n ' : L.text + (last ? '' : '\n<small>N: skip this lesson</small>'));
   }
 
   setGate(closed) {
@@ -382,7 +577,7 @@ class Game extends Phaser.Scene {
     const n = this.up.jetLevel, more = CFG.jetMore;
     return { name: JETPACKS[n], fuel: CFG.jetFuel + n * more.fuel, speed: CFG.jetSpeed + n * more.speed, power: CFG.jetPower + n * more.power };
   }
-  maxHp() { return Math.min(CFG.maxHealth, CFG.health + this.up.health); }
+  maxHp() { return Math.min(CFG.maxHealth, CFG.health + MODES[this.mode].health + this.up.health); }
   maxFood() { return Math.floor(this.maxHp() / 2); } // how much food can be carried
   foodHeal() { return 1 + Math.floor(this.levelNo / 2); } // 1 in levels 1 and 2, 2 in levels 3 and 4, 3 in levels 5 and 6
   runSpeed() { return CFG.run * (1 + CFG.speedBoost * this.up.speed); }
@@ -391,7 +586,7 @@ class Game extends Phaser.Scene {
 
   // Decides what the next mech drops. A maxed-out upgrade is swapped for one that still helps.
   nextDrop() {
-    const full = { health: CFG.health + this.up.health >= CFG.maxHealth, weapon: this.up.gun >= MAX_WEAPON && this.up.saber >= MAX_WEAPON, speed: this.up.speed >= CFG.maxSpeedBoosts };
+    const full = { health: this.maxHp() >= CFG.maxHealth, weapon: this.up.gun >= MAX_WEAPON && this.up.saber >= MAX_WEAPON, speed: this.up.speed >= CFG.maxSpeedBoosts };
     let kind = DROPS[this.up.drops++ % DROPS.length];
     if (full[kind]) kind = DROPS.find(k => !full[k]) || 'health';
     if (kind !== 'weapon') return kind;
@@ -524,7 +719,8 @@ class Game extends Phaser.Scene {
       this.bossActive = false; this.boss = null;
       this.cameras.main.setBounds(0, WORLD_TOP, WORLD_W, WORLD_H - WORLD_TOP);
     }
-    this.setCrouch(false); this.loadPoint(); this.resetPlayer(); this.hp = this.saved.hp; this.spawnEnemies();
+    this.setCrouch(false); this.loadPoint(); this.resetPlayer(); this.hp = this.tutorial ? this.maxHp() : this.saved.hp; this.spawnEnemies();
+    if (this.tutorial) this.lesson.on = this.lesson.done = false; // the lesson starts over
     this.state = 'play';
   }
 
@@ -631,6 +827,8 @@ class Game extends Phaser.Scene {
     this.updateShadow(b, grounded);
     p.x = Phaser.Math.Clamp(p.x, this.bossActive ? ARENA_L + 10 : 10, !this.bossActive && !this.gateOpen && p.x < GATE_X + 20 ? GATE_X - 15 : WORLD_W - 10); // no flying over the closed gate
 
+    if (this.tutorial && !this.bossActive) p.x = Phaser.Math.Clamp(p.x, ...this.lessonEdges());
+
     // Guns fire on press, then charge while held. Swords swing.
     const gun = this.weapon().gun;
     if (pressed('eat')) {
@@ -716,6 +914,7 @@ class Game extends Phaser.Scene {
     const swungAt = this.now - this.lastSwingAt, facing = this.swingAll || (e.x - p.x) * this.lastSwingFace > -8;
     if (!this.useGun && facing && swungAt <= BLOCK.early + BLOCK.late) {
       this.swingsUsed = Math.max(0, this.swingsUsed - 1); // a block gives the swing back
+      this.lesson.blocks++;
       const x = (p.x + e.x) / 2;
       [[0, 0], [-8, -8], [9, -5]].forEach(([dx, dy]) => this.fx('hit', x + dx, p.y - 4 + dy));
       this.cameras.main.shake(90, 0.008);
@@ -755,6 +954,7 @@ class Game extends Phaser.Scene {
         return;
       }
       e.pushDir = Math.sign(e.x - p.x) || s.face;
+      if (now < this.safeUntil) this.lesson.dashHits++;
       this.damage(e, s.spin ? Math.ceil(w.damage * 1.5) : w.damage, (e.x + p.x) / 2 + s.face * 8, e.body.center.y);
     });
     this.enemyShots.getChildren().slice().forEach(o => { if (touches(o)) { this.fx('hit', o.x, o.y); o.destroy(); } }); // cuts bolts down
@@ -930,6 +1130,7 @@ class Game extends Phaser.Scene {
     else s.body.setSize(10, 6);
     s.damage = this.weapon().damage * (charged ? L.times : 1); s.charged = charged; s.hitSet = new Set();
     s.setVelocityX(dir * CFG.shotSpeed);
+    this.lesson.charge = Math.max(this.lesson.charge || 0, level);
     this.nextShot = this.now + CFG.gunReload; this.shootPose = this.now + 140;
   }
 
@@ -1007,7 +1208,8 @@ class Game extends Phaser.Scene {
     this.fx('hit', x, y);
     if (e.hp > 0) return;
     if (e === this.boss) return this.win();
-    if (e.type === 'biped') this.dropUpgrade(e);
+    this.lesson.kills++;
+    if (e.type === 'biped' && !this.tutorial) this.dropUpgrade(e);
     this.fx('boom', e.x, e.y); this.cameras.main.shake(70, 0.005); e.destroy();
   }
 
@@ -1144,7 +1346,8 @@ class Game extends Phaser.Scene {
   enemyShot(x, y, angle, speed = 1) {
     const s = this.enemyShots.create(x, y, 'bolt').play('bolt').setRotation(angle + Math.PI).setDepth(6).setScale(0.8);
     s.body.setSize(12, 12);
-    const v = 130 * speed * (1 + (LEVEL.speed - 1) * (speed > 1 ? 0.5 : 1)); // Guardians' bolts are already fast
+    const pace = Math.max(1, LEVEL.speed); // never slower than in level 1: slow shots are harder to jump over
+    const v = 130 * speed * (1 + (pace - 1) * (speed > 1 ? 0.5 : 1)); // Guardians' bolts are already fast
     s.setVelocity(Math.cos(angle) * v, Math.sin(angle) * v);
   }
 
@@ -1421,24 +1624,36 @@ class Game extends Phaser.Scene {
       this.cameras.main.shake(120, 0.01);
       if (i === 8) b.destroy();
     });
-    if (this.levelNo < 2) this.time.delayedCall(1500, () => this.dropPrize(x));
+    if (this.levelNo < 2 && !this.tutorial) this.time.delayedCall(1500, () => this.dropPrize(x));
     else this.finishLevel();
   }
 
   finishLevel() {
-    this.state = 'win'; this.canRestart = false; this.oldLevelBest = Board.levelDone(this.levelNo, this.levelTime);
+    this.state = 'win'; this.canRestart = false; this.suitsBefore = this.suitsBefore || suitsOpen();
+    if (!this.tutorial) {
+      this.oldLevelBest = Board.levelDone(this.levelNo, this.score(this.levelTime), this.mode === 'normal' ? undefined : this.mode);
+      this.savePath();
+      if (this.deaths === this.levelDeaths) Board.save('flawless', true);
+      if (!this.solo && this.mode === 'hard' && this.levelNo === LEVELS.length - 1) Board.save('hard-win', true);
+    }
     this.player.setAccelerationX(0).setVelocityX(0).setAlpha(1); this.anim('idle'); this.swing = null;
     this.chargeGlow.setVisible(false); this.charge = this.level = 0;
-    this.time.delayedCall(this.levelNo > 1 ? 2200 : 300, () => {
+    this.time.delayedCall(this.levelNo > 1 || this.tutorial ? 2200 : 300, () => {
       this.picks = this.solo || this.levelNo === LEVELS.length - 1 ? 0 : 2; $('toast').textContent = '';
-      if (!this.solo && this.levelNo === LEVELS.length - 1) Board.finish({ ms: this.playTime, deaths: this.deaths, splits: this.splits, ups: this.starts }, () => this.showClear()); else this.showClear();
+      if (!this.solo && this.levelNo === LEVELS.length - 1) Board.finish({ ms: this.score(this.playTime), mode: this.mode === 'normal' ? undefined : this.mode, note: 'Your time: ' + this.scoreText(this.playTime), deaths: this.deaths, splits: this.splits.map(ms => this.score(ms)), ups: this.starts }, () => this.showClear()); else this.showClear();
     });
   }
 
   // Between levels: two weapon upgrades, each for either weapon
   showClear() {
-    const old = this.oldLevelBest, faster = !old || Math.round(this.levelTime) < old;
-    const time = '\nLevel time ' + Board.time(this.levelTime) + (!old ? '' : faster ? ', NEW BEST by ' + Board.time(old - this.levelTime) : ', your best ' + Board.time(old));
+    if (this.tutorial) {
+      this.canRestart = true;
+      return showMsg('<b>TUTORIAL DONE</b>\nYou know everything you need. Great job!\nReal levels are bigger, with more enemies, but the moves are the same.\nIf a fight is hard, dash away, eat, and try again.\n\nEnter: start the real game\nT: title screen');
+    }
+    const old = this.oldLevelBest, final = Math.round(this.score(this.levelTime)), faster = !old || final < old;
+    const won = medal(this.levelNo, final), better = { BRONZE: ['silver', 1500], SILVER: ['gold', 1000] }[won];
+    const suits = SUITS.filter((s, i) => suitsOpen()[i] && !this.suitsBefore[i]).map(s => '\n<i>NEW SUIT: ' + s.name + '! Press C on the title screen</i>').join('');
+    const time = '\n<u class="' + won + '">\u25CF ' + won + ' MEDAL</u>' + (better ? ' (' + better[0] + ': under ' + clock(GOLD[this.levelNo] * better[1]) + ')' : '') + suits + '\nLevel time ' + this.scoreText(this.levelTime) + (!old ? '' : faster ? ', NEW BEST by ' + Board.time(old - final) : ', your best ' + Board.time(old));
     if (this.solo) {
       this.canRestart = true;
       return showMsg('<b>LEVEL ' + (this.levelNo + 1) + ' CLEAR</b>' + time + '\nGems ' + this.gems + ' / ' + GEMS.length + ', deaths ' + this.deaths + '\n\nEnter: play it again\nL: leaderboard for this level\nT: title screen');
@@ -1448,7 +1663,7 @@ class Game extends Phaser.Scene {
     this.canRestart = this.picks === 0;
     const row = (key, kind, label) => key + ': ' + label + '  ' + weaponName(kind, this.up[kind]) + (full(kind) ? ' (best)' : this.picks ? ' > ' + weaponName(kind, this.up[kind] + 1) : '');
     showMsg('<b>' + (last ? 'YOU WIN' : 'LEVEL ' + (this.levelNo + 1) + ' CLEAR') + '</b>' +
-      time + '\nRun ' + Board.time(this.playTime) + this.versusBest() + '\nGems ' + this.gems + ' / ' + GEMS.length + ', deaths ' + this.deaths +
+      time + '\nRun ' + this.scoreText(this.playTime) + this.versusBest() + '\nGems ' + this.gems + ' / ' + GEMS.length + ', deaths ' + this.deaths +
       (last ? '\n\nPress Enter to play again' : '\n\n' + (this.picks ? 'Choose ' + this.picks + ' weapon upgrade' + (this.picks > 1 ? 's' : '') + ':' : 'Your weapons:') +
         '\n' + row('1', 'saber', 'Lightsaber') + '\n' + row('2', 'gun', 'Blaster') +
         (this.picks ? '\n\nPress 1 or 2' : '\n\nNext: ' + LEVELS[this.levelNo + 1].name + '\nPress Enter to continue')));
@@ -1458,7 +1673,7 @@ class Game extends Phaser.Scene {
   versusBest() {
     const best = Board.best(), then = best && best.splits && best.splits[this.levelNo];
     if (!then || this.levelNo === LEVELS.length - 1) return '';
-    const d = this.playTime - then;
+    const d = this.score(this.playTime) - then;
     return '\n' + Board.time(Math.abs(d)) + (d <= 0 ? ' AHEAD of' : ' behind') + ' your best run';
   }
 
@@ -1481,6 +1696,7 @@ class Game extends Phaser.Scene {
 
     if (this.state === 'title' && start) { this.state = 'play'; showMsg(''); this.announceLevel(); }
     if ((this.state === 'play' || this.state === 'dead') && this.clockOn) { this.playTime += delta; this.levelTime += delta; }
+    this.moveDecks();
     if (this.state === 'play') {
       this.updatePlayer();
       this.updateProgress();
@@ -1488,6 +1704,7 @@ class Game extends Phaser.Scene {
     else if (this.state === 'win' && this.picks > 0) { const [one, two] = this.keys.pick.map(ks => ks.map(k => Phaser.Input.Keyboard.JustDown(k)).some(Boolean)); if (one) this.pick('saber'); else if (two) this.pick('gun'); }
     else if (this.state === 'win' && this.canRestart && start) {
       this.canRestart = false; showMsg('');
+      if (this.tutorial) return void this.scene.restart({ go: true });
       if (this.solo) return void this.playLevel(this.levelNo);
       const next = this.levelNo + 1;
       return void this.scene.restart(next < LEVELS.length ? { level: next, up: this.up, deaths: this.deaths, playTime: this.playTime, splits: this.splits, starts: this.starts } : {});
@@ -1502,6 +1719,8 @@ class Game extends Phaser.Scene {
       else if (WALLS.some(([x, y, w, h]) => s.x > x && s.x < x + w && s.y > y && s.y < y + h)) { this.fx('hit', s.x, s.y); s.destroy(); }
       else if (g === this.shots && this.gate.body.enable && Math.abs(s.x - GATE_X) < 8) { this.fx('hit', s.x, s.y); s.destroy(); }
     }));
+    if (this.clockOn && !this.tutorial && this.state !== 'title') this.recordPath();
+    this.drawGhost(); this.updateLasers();
     this.updateBackdrop(cam); this.drawBars(); this.drawBlade();
     if (this.toastUntil && this.now > this.toastUntil) { $('toast').textContent = ''; this.toastUntil = 0; }
     this.pickups.getChildren().forEach(u => { // upgrades drift to the player when close
@@ -1514,19 +1733,22 @@ class Game extends Phaser.Scene {
   }
 
   updateProgress() {
+    if (this.tutorial && !this.bossActive) this.updateLesson();
     // Shows how to wall-jump and dash the first time each is needed
     const px = this.player.x, py = this.player.y + 24, near = (hx, hy) => Math.abs(px - hx) < 90 && Math.abs(py - hy) < 60;
-    const ready = this.levelTime > 3500; // let the level name show first
+    const ready = this.levelTime > 3500 && !this.tutorial; // let the level name show first
     if (ready && !HINTS.wall && WALLS.some(([wx, wy, , wh]) => near(wx, wy + wh))) { HINTS.wall = true; this.toast('WALL JUMP\nHold toward the wall, then press Jump', 4500); }
     if (ready && !HINTS.dash && LEVEL.dashes.some(([hx, hy]) => near(hx, hy))) { HINTS.dash = true; this.toast('GAP TOO WIDE? DASH\nJump, then press Shift or K in the air', 4500); }
     if (ready && !HINTS.vent && VENTS.some(([vx, vy]) => near(vx, vy))) { HINTS.vent = true; this.toast('AIR VENT\nStand or jump in it for a free lift. Hold Down to sink', 4500); }
+    if (ready && !HINTS.laser && LASERS.some(([lx, ly]) => near(lx, ly))) { HINTS.laser = true; this.toast('LASER\nWait until it turns off, or dash through it', 4500); }
+    if (ready && !HINTS.mover && MOVERS.some(m => near(m.x, m.deck[1]))) { HINTS.mover = true; this.toast('MOVING PLATFORM\nWait until it is close, then jump', 4500); }
     this.regrowFood();
     const x = this.player.x;
     if (x > GATE_X - 800 && Math.abs(this.player.y - GATE_Y) < 500) this.stockPile(this.maxFood());
     CHECKPOINTS.forEach((c, i) => { // saves your place, but does not heal
       if (i > this.checkpoint && Math.abs(x - c[0]) < 24 && Math.abs(this.player.y + 24 - c[1]) < 90) {
-        this.checkpoint = i; if (i === CHECKPOINTS.length - 1) this.catchUp(); this.savePoint(); this.fx('hit', c[0], c[1] - 26);
-        if (!this.toastUntil) this.toast('CHECKPOINT', 1000);
+        this.checkpoint = i; if (i === CHECKPOINTS.length - 1 && !this.tutorial) this.catchUp(); this.savePoint(); this.fx('hit', c[0], c[1] - 26);
+        if (!this.toastUntil && !this.tutorial) this.toast('CHECKPOINT', 1000);
       }
     });
     this.flags.forEach((f, i) => f.setFillStyle(i < this.checkpoint ? 0x48b8ff : 0x5a4a40));
@@ -1629,9 +1851,11 @@ class Game extends Phaser.Scene {
       : 'GEMS ' + this.gems + ' / ' + LEVEL.gemsNeeded + (this.gateOpen ? ' OPEN' : '');
     $('food').textContent = 'FOOD ' + this.up.food + ' / ' + this.maxFood() + (!this.up.food ? '' : this.now < this.eatReady ? '  chewing...' : '  E: +' + this.foodHeal() + ' HP');
     $('fuelBox').hidden = !this.up.jet; $('fuel').style.width = this.up.fuel / this.jetpack().fuel * 100 + '%'; $('fuel').parentNode.style.width = 9 * this.jetpack().fuel / CFG.jetFuel + 'cqw'; // a bigger tank has a longer bar
-    $('time').textContent = (this.solo ? 'TIME ' : 'RUN ') + Board.time(this.playTime).slice(0, -1);
+    $('lesson').hidden = !this.tutorial || this.state !== 'play' || this.bossActive;
+    if (!$('lesson').hidden) { const text = this.lessonText(); if (text !== this.lessonShown) $('lesson').innerHTML = this.lessonShown = text; }
+    $('time').textContent = this.tutorial ? '' : (this.mode === 'normal' ? (this.solo ? 'TIME ' : 'RUN ') : this.mode.toUpperCase() + ' ') + Board.time(this.playTime).slice(0, -1);
     const w = this.weapon();
-    $('ammo').textContent = 'LV' + (this.levelNo + 1) + '  ' + w.name;
+    $('ammo').textContent = (this.tutorial ? '' : 'LV' + (this.levelNo + 1) + '  ') + w.name;
     $('combo').textContent = w.gun ? '' : 'COMBO ' + '\u25A0'.repeat(Math.max(0, this.swingsLeft())) + '\u25A1'.repeat(this.swingsUsed);
     $('chargeBox').style.visibility = w.gun ? 'visible' : 'hidden';
     $('charge').style.width = (this.charge || 0) * 100 + '%';
@@ -1661,11 +1885,15 @@ window.addEventListener('keydown', e => {
   if (e.key === 'm' || e.key === 'M') { Music.setMuted(!Music.muted); $('muted').hidden = !Music.muted; }
   const s = game.scene.scenes[0], paused = game.scene.isPaused(s);
   const key = e.key.toLowerCase(), cleared = s.solo && s.state === 'win' && s.canRestart; // cleared: the end of a single level
-  if (key === 'l' && (paused || s.state === 'title' || cleared)) return void Board.show(null, s.solo ? s.levelNo + 1 : 0);
+  if (key === 'l' && (paused || s.state === 'title' || cleared)) return void Board.show(null, s.solo && !s.tutorial ? s.levelNo + 1 : 0);
   if (s.state === 'title' && Board.best() && /^[1-6]$/.test(key)) { Music.start(); return void s.playLevel(key - 1); }
-  if (paused && s.solo && key === 'r') { Music.pause(Music.held = false); return void s.playLevel(s.levelNo); }
+  if (s.state === 'title' && key === 'c') return void s.nextSuit();
+  if (s.state === 'title' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return void s.nextMode(e.key === 'ArrowLeft' ? -1 : 1);
+  if (s.state === 'title' && key === 't') { Music.start(); return void s.playTutorial(); }
+  if (s.tutorial && !paused && s.state === 'play' && key === 'n') return void s.endLesson('SKIPPED.');
+  if (paused && s.solo && key === 'r') { Music.pause(Music.held = false); return void s.replay(); }
   if (paused && key === (s.solo ? 't' : 'r') || cleared && key === 't') { s.input.keyboard.resetKeys(); Music.pause(Music.held = false); $('toast').textContent = ''; return void s.scene.restart({}); }
   if (e.key !== 'Escape') return;
   if (paused) { s.input.keyboard.resetKeys(); s.scene.resume(); showMsg(''); Music.pause(Music.held = false); }
-  else if (s.state === 'play') { s.scene.pause(); showMsg('<b>PAUSED</b>\nYour time is stopped too.\nEsc: resume\n' + (s.solo ? 'R: restart this level\nT: title screen' : 'R: start a new run') + '\nL: leaderboard'); Music.pause(Music.held = true); }
+  else if (s.state === 'play') { s.scene.pause(); showMsg('<b>PAUSED</b>\n' + (s.tutorial ? '' : 'Your time is stopped too.\n') + 'Esc: resume\n' + (s.solo ? 'R: restart ' + (s.tutorial ? 'the tutorial' : 'this level') + '\nT: title screen' : 'R: start a new run') + '\nL: leaderboard'); Music.pause(Music.held = true); }
 });

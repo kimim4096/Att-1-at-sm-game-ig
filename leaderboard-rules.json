@@ -10,6 +10,7 @@
         "ms": { ".validate": "newData.isNumber() && newData.val() >= 60000 && newData.val() <= 86400000" },
         "deaths": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
         "at": { ".validate": "newData.val() === now" },
+        "mode": { ".validate": "newData.val() === 'easy' || newData.val() === 'hard'" },
         "$other": { ".validate": false }
       }
     },
@@ -23,6 +24,7 @@
           "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12" },
           "ms": { ".validate": "newData.isNumber() && newData.val() >= 10000 && newData.val() <= 86400000" },
           "at": { ".validate": "newData.val() === now" },
+          "mode": { ".validate": "newData.val() === 'easy' || newData.val() === 'hard'" },
           "$other": { ".validate": false }
         }
       }

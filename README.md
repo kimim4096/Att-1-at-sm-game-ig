@@ -10,6 +10,18 @@ The online leaderboard is a Firebase Realtime Database. Its address goes in `gam
 
 Every level also has its own best time and leaderboard. Levels beaten during a full run count. Once you have finished the game, press 1 to 6 on the title screen to play a single level, starting with the upgrades and food you had there in your fastest run.
 
+## Difficulty, medals and suits
+
+Press Left or Right on the title screen to pick easy, normal or hard. Easy gives you 10 health and fewer, weaker enemies, but your final time is multiplied by 4. Hard gives you 3 health and more, stronger enemies, and your final time is halved. All three share the same leaderboards, where easy and hard runs are marked. The settings are `MODES` in `game/levels.js`.
+
+Every level gives a bronze, silver or gold medal for your final time. Press C on the title screen to change your suit; suits are unlocked by finishing the game, beating a level without dying, getting gold everywhere and finishing on hard. In a single level, a see-through ghost replays your best run on that difficulty.
+
+Levels 4 to 6 have moving platforms and lasers. A laser blinks before it turns on, and you can dash through it.
+
+## Tutorial
+
+Press T on the title screen for an easy, optional tutorial. It has one small room for each move, from walking to a practice boss. You can skip any lesson with N, and it does not count for the leaderboard. The lessons are in `game/tutorial.js`.
+
 ## Play
 
 Download the repository and open `game/index.html` in Chrome. There is nothing to install.
@@ -29,6 +41,9 @@ Download the repository and open `game/index.html` in Chrome. There is nothing t
 | Start a new run (or restart a single level) | R while paused |
 | Play a single level | 1 to 6 on the title screen, after finishing the game |
 | Leave a single level | T while paused or after winning |
+| Tutorial | T on the title screen |
+| Difficulty | Left / Right on the title screen |
+| Change suit | C on the title screen |
 | Leaderboard | L on the title screen or while paused, Left / Right for single levels |
 | Music on/off | M |
 

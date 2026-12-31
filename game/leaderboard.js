@@ -8,6 +8,7 @@ const Board = (() => {
   const load = (key, other) => { try { return JSON.parse(localStorage.getItem('derelict-' + key)) ?? other; } catch { return other; } };
   const save = (key, value) => { try { localStorage.setItem('derelict-' + key, JSON.stringify(value)); } catch { /* storage is off */ } };
   const time = ms => { const t = Math.floor(ms / 10); return Math.floor(t / 6000) + ':' + String(Math.floor(t / 100) % 60).padStart(2, '0') + '.' + String(t % 100).padStart(2, '0'); };
+  const label = (name, mode) => name + (mode && mode !== 'normal' ? ' (' + mode + ')' : '');
   let opened = 0, onClose = null, shown = 0;
 
   const call = async (path, options = {}) => {
@@ -33,6 +34,7 @@ const Board = (() => {
     for (const run of base ? load('unsent', []) : []) {
       const path = list(run.level) + '/' + run.id + '.json', body = { name: run.name, ms: run.ms, at: { '.sv': 'timestamp' } };
       if (!run.level) body.deaths = run.deaths;
+      if (run.mode) body.mode = run.mode; // easy or hard
       try { await call(path, { method: 'PUT', body: JSON.stringify(body) }); }
       catch (e) {
         if (!e.status) throw e; // offline: no use trying the others
@@ -53,7 +55,7 @@ const Board = (() => {
   const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
   const table = (runs, name) => {
     const t = el('table', ''), mine = r => name && r.name.toLowerCase() === name.toLowerCase();
-    const row = (r, i) => { const tr = el('tr', '', mine(r) ? 'me' : ''); tr.append(el('td', i + 1 + '.'), el('td', r.name), el('td', time(r.ms))); if (r.deaths !== undefined) tr.append(el('td', r.deaths + (r.deaths === 1 ? ' death' : ' deaths'))); return tr; };
+    const row = (r, i) => { const tr = el('tr', '', mine(r) ? 'me' : ''); tr.append(el('td', i + 1 + '.'), el('td', label(r.name, r.mode === 'easy' || r.mode === 'hard' ? r.mode : '')), el('td', time(r.ms))); if (r.deaths !== undefined) tr.append(el('td', r.deaths + (r.deaths === 1 ? ' death' : ' deaths'))); return tr; };
     runs.slice(0, 10).forEach((r, i) => t.append(row(r, i)));
     const at = runs.findIndex(mine);
     if (at > 9) t.append(row(runs[at], at)); // your own place, if it is below the top ten
@@ -61,7 +63,7 @@ const Board = (() => {
   };
 
   // ---------- Single levels ----------
-  // The fastest time for each level on this computer, as { ms, sent }. Levels played in a full run count too.
+  // The fastest time for each level on this computer, as { ms, mode, sent }. Levels played in a full run count too.
   const levelBests = () => {
     const kept = load('levels', null);
     if (kept) return kept;
@@ -74,15 +76,15 @@ const Board = (() => {
     bests.forEach((b, i) => {
       if (!b || b.sent) return;
       b.sent = true;
-      save('unsent', [...load('unsent', []).filter(r => r.level !== i + 1), { id: newId(), level: i + 1, name, ms: b.ms }]);
+      save('unsent', [...load('unsent', []).filter(r => r.level !== i + 1), { id: newId(), level: i + 1, name, ms: b.ms, mode: b.mode }]);
     });
     save('levels', bests);
   };
   // Returns the time to beat, if there was one
-  function levelDone(level, ms) {
+  function levelDone(level, ms, mode) {
     const bests = levelBests(), old = bests[level];
     ms = Math.round(ms);
-    if (!old || ms < old.ms) { bests[level] = { ms }; save('levels', bests); queueLevels(); send().catch(() => {}); }
+    if (!old || ms < old.ms) { bests[level] = { ms, mode }; save('levels', bests); queueLevels(); send().catch(() => {}); }
     return old ? old.ms : null;
   }
 
@@ -94,7 +96,7 @@ const Board = (() => {
     const turn = ++opened, name = load('name', '');
     onClose = closed || null; shown = level; box.hidden = false;
     const draw = (runs, note) => turn === opened && box.replaceChildren(el('b', level ? 'LEVEL ' + level + ': ' + LEVELS[level - 1].name : 'FASTEST RUNS'), runs.length ? table(runs, name) : el('p', note ? '' : level ? 'No times yet. Be the first!' : 'No times yet. Finish all six levels to be the first!'), el('p', note), el('p', 'Left / Right: ' + (level ? 'other levels and whole game' : 'single levels') + ', Enter: close'));
-    const mine = level && levelBests()[level - 1], local = level ? (mine ? [{ name: name || 'You', ms: mine.ms }] : []) : ranking(load('runs', []));
+    const mine = level && levelBests()[level - 1], local = level ? (mine ? [{ name: name || 'You', ms: mine.ms, mode: mine.mode }] : []) : ranking(load('runs', []));
     if (!base) return draw(local, 'Times from this computer. The online leaderboard is not set up yet.');
     draw([], 'Loading...');
     queueLevels();
@@ -116,7 +118,7 @@ const Board = (() => {
     const submit = () => {
       const name = input.value.trim();
       if (turn !== opened || !name) return input.focus();
-      const entry = { id: newId(), name, ms: Math.round(run.ms), deaths: run.deaths };
+      const entry = { id: newId(), name, ms: Math.round(run.ms), deaths: run.deaths, mode: run.mode };
       save('name', name); save('runs', [...load('runs', []), entry].sort((a, b) => a.ms - b.ms).slice(0, 50)); save('unsent', [...load('unsent', []), entry].slice(-40));
       show(done);
     };
@@ -126,7 +128,7 @@ const Board = (() => {
       if (e.key === 'Enter') submit(); else if (e.key === 'Escape') show(done);
     });
     box.hidden = false;
-    box.replaceChildren(el('b', 'YOU WIN'), el('p', 'Your time: ' + time(run.ms) + '\nDeaths: ' + run.deaths + (!old ? '' : run.ms < old.ms ? '\nNEW BEST! ' + time(old.ms - run.ms) + ' faster' : '\nYour best: ' + time(old.ms))),
+    box.replaceChildren(el('b', 'YOU WIN'), el('p', (run.note || 'Your time: ' + time(run.ms)) + '\nDeaths: ' + run.deaths + (!old ? '' : run.ms < old.ms ? '\nNEW BEST! ' + time(old.ms - run.ms) + ' faster' : '\nYour best: ' + time(old.ms))),
       el('p', 'Nickname for the leaderboard (everyone can see it):'), input, el('p', 'Enter: save, Esc: skip'));
     input.focus();
   }
@@ -141,5 +143,5 @@ const Board = (() => {
   }, true);
 
   send().catch(() => {}); // anything left from last time
-  return { show, finish, time, best: () => load('best', null), levelBests, levelDone, loadout };
+  return { load, save, show, finish, time, best: () => load('best', null), levelBests, levelDone, loadout };
 })();

@@ -30,6 +30,10 @@
   #bossBox .bar { width: 100%; box-sizing: border-box; } #bossBox i { background: #ff7a2f; }
   #msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; background: #000a10c0; font-size: 2.2cqw; line-height: 1.7; white-space: pre-line; }
   #msg b { font-size: 6cqw; line-height: 1.3; color: #ffb347; }
+  #msg i { color: #5fe08a; font-style: normal; white-space: pre; }
+  #lesson { position: absolute; bottom: 1cqw; left: 7cqw; right: 7cqw; padding: .6cqw; text-align: center; white-space: pre-line; font-size: 1.9cqw; line-height: 1.45; background: #000a10d0; border: .2cqw solid #48b8ff; pointer-events: none; }
+  #lesson b { color: #ffb347; font-size: 2.2cqw; } #lesson i { color: #5fe08a; font-style: normal; font-weight: bold; font-size: 2.4cqw; } #lesson small { color: #48b8ff; font-size: 1.5cqw; }
+  #msg u { text-decoration: none; } #msg .GOLD { color: #ffd84a; } #msg .SILVER { color: #d5dde6; } #msg .BRONZE { color: #d08a4a; }
   #msg small { font-size: 1.9cqw; color: #48b8ff; }
   #board { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; background: #000a10f0; font-size: 2.2cqw; line-height: 1.6; white-space: pre-line; }
   #board b { font-size: 5cqw; line-height: 1.3; color: #ffb347; } #board p { margin: 1cqw 0 0; }
@@ -47,12 +51,14 @@
   <div id="toast"></div>
   <div id="mapBox"><canvas id="map"></canvas><br><span id="muted" hidden>MUSIC OFF (M) </span><b>&#9679; you</b> <b>&#9670; boss</b> <b>&#9646; gate</b> <b>&#9642; gem</b></div>
   <div id="bossBox" hidden><span id="bossName">GUARDIAN MECH</span><br><span class="bar"><i id="bossHp"></i></span></div>
+  <div id="lesson" hidden></div>
   <div id="msg"></div>
   <div id="board" hidden></div>
 </div>
 <script src="lib/phaser.min.js"></script>
 <script src="music.js"></script>
 <script src="levels.js"></script>
+<script src="tutorial.js"></script>
 <script src="leaderboard.js"></script>
 <script src="game.js"></script>
 </body>
