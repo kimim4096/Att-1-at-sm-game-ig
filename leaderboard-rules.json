@@ -14,12 +14,42 @@
         "$other": { ".validate": false }
       }
     },
+    "part2": {
+      ".read": true,
+      ".indexOn": ["ms"],
+      "$run": {
+        ".write": "!data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['name', 'ms', 'deaths', 'at'])",
+        "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12" },
+        "ms": { ".validate": "newData.isNumber() && newData.val() >= 60000 && newData.val() <= 86400000" },
+        "deaths": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
+        "at": { ".validate": "newData.val() === now" },
+        "mode": { ".validate": "newData.val() === 'easy' || newData.val() === 'hard'" },
+        "$other": { ".validate": false }
+      }
+    },
+    "daily": {
+      "$day": {
+        ".read": true,
+        ".indexOn": ["ms"],
+        "$run": {
+          ".write": "!data.exists() && newData.exists() && $day.matches(/^20[0-9][0-9]-[01][0-9]-[0-3][0-9]$/)",
+          ".validate": "newData.hasChildren(['name', 'ms', 'deaths', 'at'])",
+          "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12" },
+          "ms": { ".validate": "newData.isNumber() && newData.val() >= 10000 && newData.val() <= 86400000" },
+          "deaths": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
+          "at": { ".validate": "newData.val() === now" },
+          "mode": { ".validate": "newData.val() === 'easy' || newData.val() === 'hard'" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
     "levels": {
       "$level": {
         ".read": true,
         ".indexOn": ["ms"],
         "$run": {
-          ".write": "!data.exists() && newData.exists() && $level.matches(/^[1-6]$/)",
+          ".write": "!data.exists() && newData.exists() && $level.matches(/^([1-9]|1[0-2])$/)",
           ".validate": "newData.hasChildren(['name', 'ms', 'at'])",
           "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12" },
           "ms": { ".validate": "newData.isNumber() && newData.val() >= 10000 && newData.val() <= 86400000" },

@@ -10,6 +10,14 @@ const TRACKS = {
     // plays on every second pass, so the loop has a quiet half and a full half
     lead: ['76......74..72..', '72......69......', '67....69..72....', '74..........71..', '72......76..79..', '77....76..72....', '74....72..69....', '71......68......'],
   },
+  planet: { // part 2
+    bpm: 96, gain: 0.8,
+    chords: [[38, [57, 62, 65, 69]], [46, [58, 62, 65, 70]], [41, [57, 60, 65, 69]], [36, [55, 60, 64, 67]],
+             [38, [57, 62, 65, 72]], [43, [58, 62, 67, 70]], [46, [58, 62, 65, 69]], [45, [57, 61, 64, 69]]],
+    bass: 'x.....x...x.....', kick: 'x.....x...x.....', snare: '........x.......', hat: 'x.x.x.xxx.x.x.xx',
+    arp: [3, 1, 2, 0, 3, 2, 1, 2],
+    lead: ['69..........74..', '77......74......', '72..........69..', '67......64......', '69......74..77..', '79....77....74..', '74..........77..', '76......73......'],
+  },
   boss: {
     bpm: 152, gain: 0.85,
     chords: [[40, [52, 55, 59, 64]], [40, [52, 55, 59, 64]], [41, [53, 57, 60, 65]], [40, [52, 55, 59, 64]],
@@ -99,7 +107,7 @@ const Music = {
     if (t.bass[s] === 'x') tone('sawtooth', root - 12 + (s === 10 ? 12 : 0), len * 1.6, 0.26, 420);
     if (s % 2 === 0) tone('square', chord[t.arp[s / 2]] + 12, len * 1.4, 0.045, 2200, true);
     const lead = parseInt(t.lead[bar].slice(s, s + 2), 10);
-    if (lead && s % 2 === 0 && pass % 2 === 1 || lead && s % 2 === 0 && t !== TRACKS.explore) tone('triangle', lead, len * 4, 0.16, 3000, true, 0.02);
+    if (lead && s % 2 === 0 && pass % 2 === 1 || lead && s % 2 === 0 && t !== TRACKS.explore && t !== TRACKS.planet) tone('triangle', lead, len * 4, 0.16, 3000, true, 0.02);
     if (t.kick[s] === 'x') {
       const o = ctx.createOscillator(), a = ctx.createGain();
       o.frequency.setValueAtTime(130, at); o.frequency.exponentialRampToValueAtTime(42, at + 0.12);

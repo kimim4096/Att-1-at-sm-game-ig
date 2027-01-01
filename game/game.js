@@ -10,6 +10,9 @@ const CFG = {
   jetMore: { fuel: 600, speed: 12, power: 700 }, // what each jetpack upgrade adds
   ventSpeed: 190, // how fast air vents lift you
   shotSpeed: 280, gunReload: 500, // ms after every shot
+  shotgun: { pellets: 6, spread: 0.28, range: 135, power: 1.1, reload: 850 }, // power: damage of each pellet, next to one blaster shot
+  boomerang: { speed: 390, slow: 470, back: 430, power: 0.6 }, // flies out at speed, slowed until it turns around. power: damage of each hit, next to a saber swing
+  hook: { range: 200, reel: 260, shortest: 48, swing: 620, cooldown: 300 }, // reel: how fast the rope shortens, down to half its length
   comboReset: 4000, // ms without swinging until a saber combo is full again, for the player and for ordinary enemies
   attackBuffer: 150, // ms an attack press can come early and still count
   blastScale: 0.7, // charged shots stay this size at every level
@@ -22,37 +25,54 @@ const CFG = {
   speedBoost: 0.05, maxSpeedBoosts: 8, // each speed upgrade adds 5% running speed
 };
 
-// Each weapon has 18 upgrades. Every third one has a new name; the ones between add a +. Mechs drop them,
+// Each weapon has 18 upgrades, and 26 in part 2. Every third one has a new name; the ones between add a +. Mechs drop them,
 // and each final boss gives two more for the player to choose. The level 1 Guardian drops the first lightsaber.
-const GUNS = ['BLASTER', 'HEAVY BLASTER', 'PLASMA RIFLE', 'ION CANNON', 'STAR CANNON', 'NOVA CANNON', 'SUPERNOVA'];
+const GUNS = ['BLASTER', 'HEAVY BLASTER', 'PLASMA RIFLE', 'ION CANNON', 'STAR CANNON', 'NOVA CANNON', 'SUPERNOVA', 'HYPERNOVA', 'BLACK HOLE CANNON']; // the last two are only in part 2
 const SABERS = [ // name, color, slash picture
   ['PLASMA SABER', 0x48b8ff, 0], ['ION SABER', 0x3ce8a0, 1], ['NOVA SABER', 0xe83cb0, 2], ['SOLAR SABER', 0xffb040, 3],
   ['CRIMSON SABER', 0xff3030, 4], ['VOID SABER', 0xa040ff, 5], ['DARKSABER', 0x000000, 6],
+  ['LIGHTSABER', 0xffffff, 7], ['ECLIPSE SABER', 0x08080c, 8], // only in part 2: a white one, then a black one shaped like the others
 ];
 const MAX_WEAPON = 18;
+const PART2_MAX = { weapon: 26, extra: 20, health: 60 }; // part 2 goes further. extra: upgrades for the shotgun and for the boomerang
+const PART2_DROPS = ['health', 'shotPlus', 'boomPlus', 'gun', 'health', 'shotPlus', 'boomPlus', 'saber']; // in turn, once you have the shotgun and the boomerang
+const PLUS = 0.025; // each extra upgrade adds this much damage
+// The weapons, in the order of the keys 1 to 4. The shotgun gets better with the blaster, and the boomerang with the saber.
+const WEAPONS = [{ gun: false, alt: false }, { gun: true, alt: false }, { gun: true, alt: true }, { gun: false, alt: true }];
+const GADGETS = { // from level 2 on, the second mech you beat in a level drops the next one you don't have
+  shotgun: ['SHOTGUN', 'Very strong up close. Keys 1-4 or Q switch weapons'],
+  boomerang: ['BOOMERANG BLADE', 'Hits on the way out and on the way back. Keys 1-4 or Q switch weapons'],
+  hook: ['GRAPPLING HOOK', 'Hold F to swing from rings and platforms. Jump lets go'],
+};
 const JETPACKS = ['JETPACK', 'TWIN JETPACK', 'TURBO JETPACK', 'PLASMA JETPACK', 'STAR JETPACK']; // from level 3, one mech per level also drops the next one
 const JET_MECH = 3; // the third mech you beat in a level drops it
 const weaponName = (kind, n) => (kind === 'gun' ? GUNS[Math.floor(n / 3)] : SABERS[Math.floor(n / 3)][0]) + '+'.repeat(n % 3);
 const DROPS = ['weapon', 'health', 'health', 'weapon', 'health', 'speed']; // mechs drop these in turn. Weapons alternate: gun, saber
 const BOSS = { comboReset: 2500, stun: 3000 }; // ms a saber boss rests after a combo; ms it is stunned when you block a whole combo
-const EXPECTED = [[5, 2], [8, 8], [13, 12], [21, 20], [27, 26], [32, 29]]; // health and weapon upgrades most players have at each boss
-const PARRY = [0, 0.2, 0, 0, 0.35, 0.35]; // by level: chance a saber boss that is ready blocks your swing
+const EXPECTED = [[5, 2], [8, 8], [13, 12], [21, 20], [27, 26], [32, 29], [37, 38], [40, 43], [44, 47], [47, 50], [50, 52], [53, 52]]; // health and weapon upgrades most players have at each boss
+const PARRY = [0, 0.2, 0, 0, 0.35, 0.35, 0, 0.25, 0, 0, 0.35, 0.35]; // by level: chance a saber boss that is ready blocks your swing
 const BLOCK = { shots: 0.75, early: 170, late: 130 }; // chance a saber boss blocks a shot; ms around its strike in which your swing blocks it
 
 // Swings in one saber combo: the player starts at 3 and gets one more with every new saber (every third upgrade), up to 8
 const comboSize = upgrades => Math.min(8, 3 + Math.floor(upgrades / 3));
-const ENEMY_COMBO = [3, 3, 4, 5, 6, 8]; // by level
+const ENEMY_COMBO = [3, 3, 4, 5, 6, 8, 3, 4, 4, 5, 6, 8]; // by level
 
 // ---------- View ----------
 const VIEW_W = 480, VIEW_H = 264; // bigger numbers = more zoomed out
 
 const TYPES = {
-  walker: { hp: 6, w: 34, h: 28, floorGap: 21, speed: 35, chase: 80, facesLeft: true },
+  walker: { hp: 6, w: 34, h: 28, floorGap: 21, speed: 35, chase: 80, facesLeft: true, leap: { min: 65, max: 130, far: 105, chance: 0.3 } },
   flyer:  { hp: 4, w: 30, h: 28, speed: 40, chase: 75, facesLeft: true },
   knight: { hp: 26, w: 18, h: 34, floorGap: 24, speed: 40, chase: 95, facesLeft: false },
   biped:  { hp: 14, w: 34, h: 50, floorGap: 32, speed: 22, chase: 48, facesLeft: false },
+  // Part 2 and daily challenges
+  hound:  { hp: 5, w: 44, h: 24, floorGap: 24, speed: 60, chase: 112, facesLeft: true }, // fast
+  toad:   { hp: 15, w: 46, h: 34, floorGap: 32, speed: 14, chase: 30, facesLeft: false, leap: { min: 50, max: 190, far: 160, chance: 0.6 } }, // leaps at you from far away
+  eye:    { hp: 6, w: 26, h: 24, speed: 40, chase: 80, facesLeft: false, top: 12 }, // keeps its distance and shoots
+  tank:   { hp: 26, w: 92, h: 46, floorGap: 25, speed: 10, chase: 16, facesLeft: false, scale: 0.8, edge: 42 }, // slow, with a big cannon
 };
 
+const flies = e => FLIES.includes(e.type);
 const HOP = 20; // how high ground enemies jump. Floors are at least 48 apart, so they can't reach another one
 const FLYER = { hw: 11, hh: 10, cell: 8, size: 100 }; // half width and height for bumping into things; squares of the map they find their way with
 
@@ -62,12 +82,14 @@ const showMsg = html => { $('msg').hidden = !html; $('msg').innerHTML = '<div>' 
 // Suits for the marine. paint: colors laid over the picture, with the blend mode to use. They only change how you look
 const SUITS = [
   { name: 'CLASSIC', paint: [] },
-  { name: 'ICE', how: 'finish the game', paint: [['hue', '#30b0ff']] },
+  { name: 'ICE', how: 'finish part 1', paint: [['hue', '#30b0ff']] },
   { name: 'TOXIC', how: 'beat a level without dying', paint: [['hue', '#50e030']] },
-  { name: 'ROYAL', how: 'get gold in all six levels', paint: [['hue', '#a040ff']] },
-  { name: 'SHADOW', how: 'finish the game on hard', paint: [['saturation', '#808080'], ['multiply', '#70707c']] },
+  { name: 'ROYAL', how: 'get gold in levels 1-6', paint: [['hue', '#a040ff']] },
+  { name: 'SHADOW', how: 'finish part 1 on hard', paint: [['saturation', '#808080'], ['multiply', '#70707c']] },
+  { name: 'EMBER', how: 'finish part 2', paint: [['hue', '#ff2020'], ['saturation', '#ff2020']] },
 ];
-const suitsOpen = () => [true, !!Board.best(), !!Board.load('flawless', false), Board.levelBests().every((b, i) => b && medal(i, b.ms) === 'GOLD'), !!Board.load('hard-win', false)];
+const FOE_SHEETS = { walker: [57, 42], flyer: [83, 64], biped: [80, 64], mech: [96, 80], knight: [75, 48], 'knight-gun': [75, 48], trooper: [75, 48] }; // size of one picture
+const suitsOpen = () => [true, !!Board.best(), !!Board.load('flawless', false), Board.levelBests().slice(0, PART_SIZE).every((b, i) => b && medal(i, b.ms) === 'GOLD'), !!Board.load('hard-win', false), !!Board.best(1)];
 const LASER = { every: 3600, on: 1300, warn: 600 }; // ms: one round, how long it burns, how long it blinks first
 const GHOST = { step: 50, most: 24000 }; // ms between the remembered positions of a run, and how many are kept
 
@@ -76,8 +98,13 @@ const clock = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60)
 
 // What a level starts with if the fastest run was before the game remembered it: about what most players have by then
 const usualUp = level => {
-  const [health, weapons] = level ? EXPECTED[level - 1] : [0, -2], gun = Math.floor((weapons + 2) * 0.35);
-  return { health, gun, saber: weapons + 2 - gun, speed: Math.min(8, level * 2), drops: health * 2, food: level ? 2 : 0, jetLevel: Math.max(0, level - 2) };
+  if (level === PART_SIZE) return { ...PART2_START };
+  if (level > PART_SIZE) {
+    const [health, weapons] = EXPECTED[level - 1], more = weapons + 2 - 36, extra = (level - PART_SIZE) * 3, saber = Math.min(PART2_MAX.weapon, 18 + Math.ceil(more * 0.65));
+    return { ...PART2_START, health, saber, gun: Math.min(PART2_MAX.weapon, 36 + more - saber), shotgun: true, boomerang: true, shotPlus: extra, boomPlus: extra };
+  }
+  const [health, weapons] = level ? EXPECTED[level - 1] : [0, -2], all = Math.min(weapons + 2, 2 * MAX_WEAPON), gun = Math.max(Math.floor(all * 0.35), all - MAX_WEAPON);
+  return { health, gun, saber: all - gun, speed: Math.min(8, level * 2), drops: health * 2, food: level ? 2 : 0, jetLevel: Phaser.Math.Clamp(level - 2, 0, 4) };
 };
 
 class Game extends Phaser.Scene {
@@ -87,10 +114,11 @@ class Game extends Phaser.Scene {
     this.load.image('tiles', 'tiles.png');
     this.load.image('bullet', 'bullet.png');
     const sheet = (k, w, h) => this.load.spritesheet(k, k + '.png', { frameWidth: w, frameHeight: h });
-    this.load.image('marine-src', 'marine.png'); this.load.image('marine-saber-src', 'marine-saber.png');
-    sheet('walker', 57, 42); sheet('flyer', 83, 64); sheet('biped', 80, 64); sheet('mech', 96, 80);
+    ['marine', 'marine-saber', ...Object.keys(FOE_SHEETS)].forEach(k => this.load.image(k + '-src', k + '.png')); // painted in paintSheet
+    sheet('hound', 64, 48); sheet('toad', 80, 64); sheet('eye', 48, 48); sheet('tank', 128, 64);
+    ['alien-tiles', 'alien-sky', 'alien-towers'].forEach(k => this.load.image(k, k + '.png'));
     sheet('charged', 63, 48); sheet('bolt', 48, 32); sheet('hit', 32, 32); sheet('boom', 48, 48); sheet('gems', 16, 16); sheet('ship', 106, 77);
-    sheet('bubble', 51, 47); sheet('knight', 75, 48); sheet('knight-gun', 75, 48); sheet('trooper', 75, 48);
+    sheet('bubble', 51, 47);
     [0, 1, 2, 3, 4, 5, 6].forEach(i => {
       this.load.spritesheet('swing0-' + i, 'slash-horizontal-' + i + '.png', { frameWidth: 65, frameHeight: 40 });
       this.load.spritesheet('swing1-' + i, 'slash-upward-' + i + '.png', { frameWidth: 52, frameHeight: 56 });
@@ -101,25 +129,30 @@ class Game extends Phaser.Scene {
   // Upgrades and totals carry over from one level to the next. solo: playing just this level. go: skips the title screen
   init(data) {
     const saved = Board.load('mode', 'normal');
-    this.levelNo = data.level || 0; this.mode = data.tutorial || !MODES[saved] ? 'normal' : saved; this.tutorial = !!data.tutorial; this.solo = !!data.solo || this.tutorial; this.go = !!data.go;
+    this.daily = data.daily || null; this.twist = this.daily ? this.daily.twist : {}; // the daily challenge is a single level with a twist
+    this.levelNo = data.level || 0; this.mode = this.daily ? 'daily' : data.tutorial || !MODES[saved] ? 'normal' : saved; this.tutorial = !!data.tutorial; this.solo = !!data.solo || this.tutorial; this.go = !!data.go;
     this.lesson = { no: 0 };
     this.up = data.up || { health: 0, gun: 0, saber: 0, speed: 0, drops: 0, food: 0 };
     this.up.jet = this.up.jet || this.levelNo > 1; // the jetpack comes from the level 2 boss
+    if (this.solo && !this.daily) Object.keys(GADGETS).forEach((k, i) => { if (this.levelNo > i + 1 && this.levelNo !== PART_SIZE) this.up[k] = true; }); // runs from before these existed
+    this.part = partOf(this.levelNo); this.alt = false;
     this.up.jetLevel = this.up.jetLevel || 0; this.up.fuel = this.jetpack().fuel; // every level starts with a full tank
     this.starts = [...(data.starts || []), { ...this.up }]; // what the player had at the start of every level
     this.deaths = data.deaths || 0; this.playTime = data.playTime || 0;
     this.splits = data.splits || []; this.clockOn = true; // the clock stops when a boss dies and starts with the next level
-    this.levelTime = 0; this.levelDeaths = this.deaths; this.picks = 0; this.hasSaber = this.levelNo > 0; this.lastSwingAt = -999;
-    loadLevel(this.tutorial ? TUTORIAL : LEVELS[this.levelNo], this.mode);
+    this.levelTime = 0; this.levelDeaths = this.deaths; this.picks = 0; this.hasSaber = this.levelNo > 0 || !!this.daily; this.lastSwingAt = -999;
+    loadLevel(this.tutorial ? TUTORIAL : this.daily ? this.daily.level : LEVELS[this.levelNo], this.mode, this.twist);
     this.suitsBefore = null; this.path = []; // where the player was, for the ghost of a later run
-    const ghost = this.solo && !this.tutorial && Board.load('ghost-' + this.mode + '-' + (this.levelNo + 1), null);
+    const ghost = this.solo && !this.tutorial && !this.daily && Board.load('ghost-' + this.mode + '-' + (this.levelNo + 1), null);
     this.ghostPath = ghost ? ghost.path.split(' ').map(p => p.split(',').map(Number)) : null;
   }
 
   create() {
     this.wearSuit(); this.makeAnims(); this.makeIcons(); this.buildMap();
     this.now = 0; this.state = 'title'; this.gems = 0; this.checkpoint = 0;
-    this.dropped = new Set(); this.useGun = this.levelNo === 0; this.swing = null; this.canRestart = false;
+    this.dropped = new Set(); this.useGun = !this.hasSaber; this.swing = null; this.thrown = null; this.hook = null;
+    this.grav = CFG.gravity * (this.twist.gravity || 1); this.physics.world.gravity.y = this.grav;
+    if (this.twist.only !== undefined) this.hold(this.twist.only); this.canRestart = false;
     this.boss = null; this.bossActive = false; this.gateOpen = false;
 
     this.buildBackdrop();
@@ -156,7 +189,7 @@ class Game extends Phaser.Scene {
     // Landing is checked after every physics step, so it is the same at any frame rate
     if (this.landStep) this.physics.world.off('worldstep', this.landStep);
     this.landStep = () => {
-      this.collideWalls(p.body); this.landOnPlatforms(p.body);
+      this.collideWalls(p.body); this.landOnPlatforms(p.body); this.pullRope(p.body);
       this.keepFlyersOut();
     };
     this.physics.world.on('worldstep', this.landStep);
@@ -182,7 +215,7 @@ class Game extends Phaser.Scene {
       const harmless = e === this.boss && LEVEL.boss.calm && e.mode !== 'charge' && e.mode !== 'slam'; // this one only hurts when it attacks
       if (this.now < this.safeUntil || this.now < e.passUntil) e.passUntil = Math.min(this.dashReady, this.now + 100); // dashed into it: safe until you are out of it, or can dash again
       if (e.mode !== 'stun' && !(this.now < e.passUntil) && e.type !== 'knight' && !e.duelist && !harmless) this.hurt(e.x, e === this.boss ? 1 : undefined); // knights only hurt with their sabers. Touching a boss mech costs 1 health, its attacks cost more
-      if (e.type === 'flyer') this.flyerRetreat(e); // back off after contact instead of hovering on the player
+      if (flies(e)) this.flyerRetreat(e); // back off after contact instead of hovering on the player
     });
     this.physics.add.overlap(p, this.enemyShots, (_, s) => { if (this.hurt(s.x)) s.destroy(); });
 
@@ -203,21 +236,44 @@ class Game extends Phaser.Scene {
     this.keys = {
       left: keys(K.LEFT, K.A), right: keys(K.RIGHT, K.D), down: keys(K.DOWN, K.S),
       jump: keys(K.SPACE, K.UP, K.W), fire: keys(K.J, K.X), start: keys(K.ENTER),
-      dash: keys(K.SHIFT, K.K), swap: keys(K.Q), eat: keys(K.E),
-      pick: [keys(K.ONE, K.NUMPAD_ONE), keys(K.TWO, K.NUMPAD_TWO)],
+      dash: keys(K.SHIFT, K.K), swap: keys(K.Q), eat: keys(K.E), hook: keys(K.F),
+      slots: [keys(K.ONE, K.NUMPAD_ONE), keys(K.TWO, K.NUMPAD_TWO), keys(K.THREE, K.NUMPAD_THREE), keys(K.FOUR, K.NUMPAD_FOUR)],
     };
     this.keys.jet = [this.keys.jump[0]]; // Space jumps, and flies when held. Up and W only jump
     if (this.levelNo || this.solo || this.go) { this.state = 'play'; showMsg(''); if (!this.tutorial) this.announceLevel(); }
-    else showMsg('<b>DERELICT</b>\nBeat all six levels as fast as you can!\nCollect gems to open the gate, then beat the boss.\nSmaller mechs drop upgrades. Food heals you, and you can carry some.\nIf you die, you go back to the last checkpoint, as you were then.\n' +
-      'Move: Arrows or A/D, Jump: Space, Up or W\nDash: Shift or K, Attack: J or X, Eat food: E\n' +
-      'Drop through a platform: Down + Jump\nPause: Esc, Music: M, Leaderboard: L\n<i>\u25C0 ' + this.mode.toUpperCase() + ' \u25B6</i>  ' + MODES[this.mode].about + '\n<i>Enter: start the game    T: tutorial</i>\n' + this.suitMenu() + '\n' + this.levelMenu());
+    else showMsg('<b>DERELICT</b>\nCollect gems to open the gate, then beat the boss. Be fast!\nMechs drop upgrades. Food heals you, and you can carry some.\n' +
+      'Move: Arrows or A/D, Jump: Space, Up or W, Dash: Shift or K\nAttack: J or X, Weapons: Q or 1-4, Hook: F, Eat: E\n' +
+      'Drop through a platform: Down + Jump\nPause: Esc, Music: M, Leaderboard: L\n<i>\u25C0 ' + this.mode.toUpperCase() + ' \u25B6</i>  ' + MODES[this.mode].about +
+      '\n<i>Enter: start part ' + (this.shownPart() + 1) + '</i> (levels ' + this.partLevels() + ')<i>    P: part ' + (2 - this.shownPart()) + '   T: tutorial</i>\n' + this.dailyMenu() + '\n' + this.suitMenu() + '\n' + this.levelMenu());
   }
 
-  // Single levels open up once the player has finished the whole game
+  // ---------- Parts and the daily challenge ----------
+  shownPart() { return Board.load('part', 0) ? 1 : 0; } // the part picked on the title screen
+  partLevels(part = this.shownPart()) { return part * PART_SIZE + 1 + '-' + (part + 1) * PART_SIZE; }
+  lastLevel() { return this.levelNo % PART_SIZE === PART_SIZE - 1; } // the last one of its part
+
+  startRun() {
+    this.input.keyboard.resetKeys(); showMsg('');
+    this.scene.restart(this.shownPart() ? { level: PART_SIZE, up: { ...PART2_START } } : { go: true });
+  }
+
+  dailyMenu() {
+    const d = daily(), best = Board.dailyBest(d.date);
+return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twist.name + (best ? ', your best ' + Board.time(best) : '') + '</small>';
+  }
+
+  // Everyone gets the same gear, so only skill counts
+  playDaily(d = daily()) {
+    this.input.keyboard.resetKeys(); showMsg(''); $('toast').textContent = '';
+    this.scene.restart({ level: 3, solo: true, daily: d, up: { ...DAILY_START } }); // as hard as level 4, with its own map
+  }
+
+  // Single levels open up once the player has finished their part
   levelMenu() {
-    if (!Board.best()) return '<small>Finish the game to unlock single levels</small>';
-    const cells = Board.levelBests().map((b, i) => (b ? '<u class="' + medal(i, b.ms) + '">\u25CF</u>' : '') + (i + 1) + ': ' + (b ? Board.time(b.ms) : '--:--'));
-    return '<small>Or press 1-6 to play one level. Your best times:\n' + cells.join('\u00a0\u00a0 ') + '</small>';
+    const part = this.shownPart(), first = part * PART_SIZE;
+    if (!Board.best(part)) return '<small>Finish part ' + (part + 1) + ' to unlock levels ' + this.partLevels() + ' one by one</small>';
+    const cells = Board.levelBests().slice(first, first + PART_SIZE).map((b, i) => (b ? '<u class="' + medal(first + i, b.ms) + '">\u25CF</u>' : '') + (first + i + 1) + ': ' + (b ? Board.time(b.ms) : '--:--'));
+    return '<small>Or press 1-6 to play one level' + (part ? ' (1 is level 7)' : '') + '. Your best times:\n' + cells.join('\u00a0\u00a0 ') + '</small>';
   }
 
   // ---------- Suits ----------
@@ -225,21 +281,27 @@ class Game extends Phaser.Scene {
   wearSuit() {
     const open = suitsOpen(), wanted = Board.load('suit', 0);
     this.suit = open[wanted] ? wanted : 0;
-    ['marine', 'marine-saber'].forEach(key => {
-      const img = this.textures.get(key + '-src').getSourceImage();
-      if (!this.textures.exists(key)) {
-        const t = this.textures.createCanvas(key, img.width, img.height), across = Math.floor(img.width / 75);
-        for (let i = 0; i < across * Math.floor(img.height / 48); i++) t.add(i, 0, i % across * 75, Math.floor(i / across) * 48, 75, 48);
-      }
-      const g = this.textures.get(key).getContext(), draw = blend => { g.globalCompositeOperation = blend; g.drawImage(img, 0, 0); };
-      g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, img.width, img.height); draw('source-over');
-      SUITS[this.suit].paint.forEach(([blend, color]) => { g.globalCompositeOperation = blend; g.fillStyle = color; g.fillRect(0, 0, img.width, img.height); });
-      draw('destination-in'); // keeps the paint inside the marine
-      g.globalCompositeOperation = 'source-over';
-      const source = this.textures.get(key).source[0], turn = source.turn = (source.turn || 0) + 1; // a finished bitmap draws faster than a canvas
-      source.image = g.canvas;
-      if (window.createImageBitmap) createImageBitmap(g.canvas).then(b => { if (source.turn === turn) source.image = b; }, () => {});
-    });
+    ['marine', 'marine-saber'].forEach(key => this.paintSheet(key, 75, 48, SUITS[this.suit].paint));
+    ['swing0', 'swing1', 'swing2'].forEach((k, i) => [7, 8].forEach(n => this.paintSheet(k + '-' + n, [65, 52, 52][i], [40, 56, 48][i], n === 7 ? [['saturation', '#808080'], ['screen', '#909090']] : [['saturation', '#808080'], ['multiply', '#30303c']], k + '-0')));
+    Object.entries(FOE_SHEETS).forEach(([key, [w, h]]) => this.paintSheet(key, w, h, LEVEL.paint ? [['hue', LEVEL.paint]] : [])); // enemies change color in part 2
+  }
+
+  paintSheet(key, w, h, paint, from = key + '-src') {
+    const img = this.textures.get(from).getSourceImage();
+    if (!this.textures.exists(key)) {
+      const t = this.textures.createCanvas(key, img.width, img.height), across = Math.floor(img.width / w);
+      for (let i = 0; i < across * Math.floor(img.height / h); i++) t.add(i, 0, i % across * w, Math.floor(i / across) * h, w, h);
+    }
+    const source = this.textures.get(key).source[0], g = this.textures.get(key).getContext(), draw = blend => { g.globalCompositeOperation = blend; g.drawImage(img, 0, 0); };
+    if (source.paint === String(paint) && source.turn) return; // already has these colors
+    source.paint = String(paint);
+    g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, img.width, img.height); draw('source-over');
+    paint.forEach(([blend, color]) => { g.globalCompositeOperation = blend; g.fillStyle = color; g.fillRect(0, 0, img.width, img.height); });
+    draw('destination-in'); // keeps the paint inside the picture
+    g.globalCompositeOperation = 'source-over';
+    const turn = source.turn = (source.turn || 0) + 1; // a finished bitmap draws faster than a canvas
+    source.image = g.canvas;
+    if (window.createImageBitmap) createImageBitmap(g.canvas).then(b => { if (source.turn === turn) source.image = b; }, () => {});
   }
 
   suitMenu() {
@@ -255,13 +317,13 @@ class Game extends Phaser.Scene {
   }
 
   nextMode(turn) {
-    const all = Object.keys(MODES);
+    const all = Object.keys(MODES).filter(m => !MODES[m].hidden);
     Board.save('mode', all[(all.indexOf(this.mode) + turn + all.length) % all.length]); this.scene.restart({});
   }
 
   score(ms) { return ms * MODES[this.mode].score; } // the final time, which counts for the leaderboard
   // The clock's time, and what it becomes on easy or hard
-  scoreText(ms) { return Board.time(ms) + (this.mode === 'normal' ? '' : (this.mode === 'easy' ? ' x4' : ' /2') + ' (' + this.mode + ') = ' + Board.time(this.score(ms))); }
+  scoreText(ms) { return Board.time(ms) + (MODES[this.mode].score === 1 ? '' : (this.mode === 'easy' ? ' x4' : ' /2') + ' (' + this.mode + ') = ' + Board.time(this.score(ms))); }
 
   // ---------- Ghost of your best run ----------
   recordPath() {
@@ -320,11 +382,12 @@ class Game extends Phaser.Scene {
     this.scene.restart({ tutorial: true });
   }
 
-  replay() { if (this.tutorial) this.playTutorial(); else this.playLevel(this.levelNo); }
+  replay() { if (this.tutorial) this.playTutorial(); else if (this.daily) this.playDaily(this.daily); else this.playLevel(this.levelNo); }
 
   announceLevel() {
-    this.toast('LEVEL ' + (this.levelNo + 1) + ': ' + LEVEL.name + '\nCollect ' + LEVEL.gemsNeeded + ' gems' +
-      (this.levelNo === 1 ? '\nQ switches between lightsaber and gun' : this.levelNo === 2 ? '\nJetpack: hold Space in the air' : ''), 4500);
+    if (this.daily) return this.toast('DAILY CHALLENGE: ' + LEVEL.name + '\n' + this.twist.name + ': ' + this.twist.about + '\nCollect ' + LEVEL.gemsNeeded + ' gems', 4500);
+    this.toast((this.levelNo === PART_SIZE && !this.solo ? 'PART 2: YOU CRASHED ON A STRANGE PLANET\n' : '') + 'LEVEL ' + (this.levelNo + 1) + ': ' + LEVEL.name + '\nCollect ' + LEVEL.gemsNeeded + ' gems' +
+      (this.levelNo === 1 ? '\nQ switches between lightsaber and gun' : this.levelNo === 2 ? '\nJetpack: hold Space in the air' : this.levelNo === PART_SIZE ? '\nWeapons: 1-4 or Q. Hook: hold F near a ring' : ''), 4500);
   }
 
   toast(text, ms = 2500) { $('toast').textContent = text; this.toastUntil = this.now + ms; }
@@ -337,7 +400,8 @@ class Game extends Phaser.Scene {
     [['', 'marine'], ['saber-', 'marine-saber']].forEach(([k, tex]) => { // with the gun, and empty-handed for swords
       a(k + 'idle', tex, 0, 3, 6); a(k + 'run', tex, 10, 19, 16); a(k + 'die', tex, 20, 22, 8, 0); a(k + 'crouch', tex, 50, 52, 18, 0);
     });
-    [0, 1, 2, 3, 4, 5, 6].forEach(i => { a('swing0-' + i, 'swing0-' + i, 0, 4, 26, 0); a('swing1-' + i, 'swing1-' + i, 0, 4, 26, 0); a('swing2-' + i, 'swing2-' + i, 0, 5, 28, 0); });
+    a('hound', 'hound', 0, 4, 12); a('toad', 'toad', 0, 1, 3); a('eye', 'eye', 0, 7, 10); a('tank', 'tank', 0, 3, 8);
+    [0, 1, 2, 3, 4, 5, 6, 7, 8].forEach(i => { a('swing0-' + i, 'swing0-' + i, 0, 4, 26, 0); a('swing1-' + i, 'swing1-' + i, 0, 4, 26, 0); a('swing2-' + i, 'swing2-' + i, 0, 5, 28, 0); });
     a('bubble', 'bubble', 0, 7, 10);
     a('walker', 'walker', 0, 5, 8); a('knight', 'knight', 10, 19, 12); a('knight-ready', 'knight', 0, 3, 6);
     ['knight-gun', 'trooper'].forEach(k => { a(k, k, 10, 19, 12); a(k + '-ready', k, 0, 3, 6); }); a('flyer', 'flyer', 0, 7, 14); a('biped', 'biped', 0, 6, 8); a('mech', 'mech', 0, 9, 9); a('ship', 'ship', 0, 7, 10);
@@ -373,6 +437,9 @@ class Game extends Phaser.Scene {
     icon('saber', '#ffffff', ['.........##', '........###', '.......###', '......###', '.....###', '.#..###', '.#####', '..###', '..####', '.##..##', '##']);
     icon('jetpack', '#30c8e8', ['.##...##', '####.####', '####.####', '#########', '####.####', '####.####', '####.####', '.##...##', '.#.....#', '.##...##']);
     icon('gun', '#ffffff', ['', '', '.......#', '##########', '###########', '##########', '..###.#', '..##..#', '.###', '.###']);
+    icon('shotgun', '#ffb347', ['', '', '###########', '###########', '', '###########', '####.######', '###..#', '##', '##']);
+    icon('boomerang', '#3ce8a0', ['', '..#######', '.#########', '.###...###', '.##.....##', '.##', '.##', '.###', '..##']);
+    icon('hook', '#e8dfc0', ['....###', '...#...#', '....###', '.....#', '.....#', '#....#....#', '##...#...##', '#....#....#', '.#...#...#', '..#######', '....###']);
     icon('speed', '#ffd84a', ['', '.....###', '....###', '...###', '..#######', '.....###', '....###', '...###', '...##', '..#']);
   }
 
@@ -403,11 +470,17 @@ class Game extends Phaser.Scene {
     // The walls scroll at half speed sideways but stay lined up with the roof vertically
     const layer = (h, key) => fixed(this.add.tileSprite(0, 0, VIEW_W, h, key).setOrigin(0)).setDepth(-9);
     this.hull = layer(VIEW_H, 'hull'); this.roofEdge = layer(19, 'roof');
+    this.towers = null;
+    if (LEVEL.alien) {
+      this.space.setTexture('alien-sky').setTileScale(1.5).setAlpha(0.6); this.drifters.forEach(d => d.o.setVisible(false));
+      this.towers = layer(264, 'alien-towers').setTileScale(1.5).setAlpha(0.55).setDepth(-9.5);
+    }
     if (LEVEL.haze) fixed(this.add.rectangle(0, 0, VIEW_W, VIEW_H, LEVEL.haze, 0.22).setOrigin(0)).setDepth(-8); // each level has its own mood
   }
 
   updateBackdrop(cam) {
-    this.space.tilePositionX = cam.scrollX * 0.01; this.space.tilePositionY = cam.scrollY * 0.02;
+    this.space.tilePositionX = cam.scrollX * 0.01; this.space.tilePositionY = LEVEL.alien ? 0 : cam.scrollY * 0.02;
+    if (this.towers) { this.towers.tilePositionX = cam.scrollX * 0.12; this.towers.y = 50 * (1 - (cam.scrollY - WORLD_TOP) / (WORLD_H - WORLD_TOP)); } // sinks as you climb
     const roofY = Math.round(ROOF - cam.scrollY);
     this.hull.tilePositionX = this.roofEdge.tilePositionX = Math.round(cam.scrollX * 0.5);
     this.hull.setY(Math.max(0, roofY)).tilePositionY = Math.max(0, -roofY);
@@ -421,7 +494,9 @@ class Game extends Phaser.Scene {
   buildPlatforms() {
     MOVERS.forEach(m => { m.deck[0] = m.x; });
     // Cut the long beam and small crates out of the tileset image
-    const t = this.textures.get('tiles');
+    const tiles = LEVEL.alien ? 'planet-tiles' : 'tiles';
+    if (LEVEL.alien && !this.textures.exists(tiles)) this.makePlanetTiles();
+    const t = this.textures.get(tiles);
     if (!t.has('beam')) {
       t.add('beam', 0, 112, 103, 96, 57); t.add('beamMoss', 0, 112, 16, 96, 80);
       t.add('crate', 0, 64, 121, 32, 23); t.add('vent', 0, 32, 25, 32, 23); t.add('strut', 0, 66, 144, 28, 32);
@@ -433,11 +508,12 @@ class Game extends Phaser.Scene {
         if (w - dx >= 96) {
           const moss = (i + n) % 3 === 1;
           // Offsets line up each piece's walking surface with y
-          this.add.image(x + dx, y - (moss ? 16 : 2), 'tiles', moss ? 'beamMoss' : 'beam').setOrigin(0).setDepth(depth);
+          this.add.image(x + dx, y - (moss ? 16 : 2), tiles, moss ? 'beamMoss' : 'beam').setOrigin(0).setDepth(depth);
+          if (LEVEL.alien && !solid && (i * 3 + n) % 4 === 0) this.add.image(x + dx + 20 + n * 13 % 50, y + 1, 'alien-tiles', n % 2 ? 'plant' : 'vine').setOrigin(0, 1).setDepth(depth - 0.005);
           dx += 96;
         } else {
-          if (w < 300 && !solid) this.add.image(x + dx + 2, y + 23, 'tiles', 'strut').setOrigin(0).setDepth(depth - 0.01).setAlpha(0.6);
-          this.add.image(x + dx, y, 'tiles', i % 2 ? 'vent' : 'crate').setOrigin(0).setDepth(depth);
+          if (w < 300 && !solid) this.add.image(x + dx + 2, y + 23, tiles, 'strut').setOrigin(0).setDepth(depth - 0.01).setAlpha(0.6);
+          this.add.image(x + dx, y, tiles, i % 2 ? 'vent' : 'crate').setOrigin(0).setDepth(depth);
           dx += 32;
         }
       }
@@ -447,7 +523,30 @@ class Game extends Phaser.Scene {
     });
   }
 
+  // The planet's ground, laid out like the ship's tiles so that both are cut up the same way
+  makePlanetTiles() {
+    const c = this.textures.createCanvas('planet-tiles', 224, 192), g = c.getContext(), t = this.textures.get('alien-tiles'), img = t.getSourceImage();
+    const put = (sx, sy, w, h, x, y) => g.drawImage(img, sx, sy, w, h, x, y, w, h);
+    for (let x = 0; x < 96; x += 16) {
+      put(80, 32, 16, 16, 112 + x, 105); put(80, 64, 16, 8, 112 + x, 121); // brick ledge
+      put(160, 64, 16, 16, 112 + x, 32); put(160, 96, 16, 10, 112 + x, 48); // rocky ledge
+    }
+    put(160, 20, 16, 12, 128, 20); put(160, 20, 16, 12, 184, 22); // stones on it
+    [64, 80].forEach(x => { put(80, 32, 16, 16, x, 121); put(80, 64, 16, 7, x, 137); });
+    put(32, 16, 32, 23, 32, 25);
+    put(34, 92, 28, 20, 66, 144);
+    c.refresh();
+    t.add('plant', 0, 192, 32, 16, 33); t.add('vine', 0, 224, 36, 32, 45);
+  }
+
   buildWalls() {
+    if (!this.textures.exists('column-alien')) {
+      const g = this.textures.createCanvas('column-alien', 32, 48), c = g.getContext(), img = this.textures.get('alien-tiles').getSourceImage();
+      for (let y = 0; y < 48; y += 16) c.drawImage(img, 272, 64, 32, 16, 0, y, 32, 16);
+      c.fillStyle = '#ffb090'; c.fillRect(0, 0, 2, 48); c.fillRect(30, 0, 2, 48); // bright edges mark what you can grab
+      c.fillStyle = '#58204a'; c.fillRect(2, 46, 28, 2); c.fillRect(10, 8, 12, 28); c.fillStyle = '#8a2c50'; c.fillRect(12, 10, 8, 24);
+      g.refresh();
+    }
     if (!this.textures.exists('column')) {
       const g = this.textures.createCanvas('column', 32, 48), c = g.getContext();
       const box = (color, x, y, w, h) => { c.fillStyle = color; c.fillRect(x, y, w, h); };
@@ -457,7 +556,7 @@ class Game extends Phaser.Scene {
       [13, 20, 27].forEach(y => box('#2c261c', 11, y, 10, 3));
       g.refresh();
     }
-    WALLS.forEach(([x, y, w, h]) => this.add.tileSprite(x, y, w, h, 'column').setOrigin(0).setDepth(0.7));
+    WALLS.forEach(([x, y, w, h]) => this.add.tileSprite(x, y, w, h, LEVEL.alien ? 'column-alien' : 'column').setOrigin(0).setDepth(0.7));
   }
 
   buildGate() {
@@ -562,30 +661,55 @@ class Game extends Phaser.Scene {
     this.invulnUntil = 0; this.stunUntil = 0; this.coyoteUntil = 0; this.bufferUntil = 0;
     this.nextShot = 0; this.chargeStart = null; this.gunBuffer = 0; this.fireLock = false; this.shootPose = 0; this.landUntil = 0; this.wasGrounded = true;
     this.standingOn = null; this.prevBottom = cy; this.dropUntil = 0; this.dropFrom = null; this.dropBuffer = 0; this.jumpFrom = null; this.sinking = false; this.jumpAt = -999;
-    this.eatReady = 0; this.chaseMap = null; this.dashUntil = 0; this.dashReady = 0; this.safeUntil = 0; this.safeMax = 0; this.airDash = true; this.jetting = false; this.wallDir = 0; this.wallAt = -999; this.wallLockUntil = 0; this.swingBuffer = 0; this.combo = 0; this.swingsUsed = 0;
+    this.eatReady = 0; this.chaseMap = null; this.dashUntil = 0; this.dashReady = 0; this.safeUntil = 0; this.safeMax = 0; this.airDash = true; this.jetting = false; this.hook = this.thrown = null; this.hookReady = 0; this.flung = false; this.wallDir = 0; this.wallAt = -999; this.wallLockUntil = 0; this.swingBuffer = 0; this.combo = 0; this.swingsUsed = 0;
   }
 
   // ---------- Upgrades ----------
   weapon() {
-    const kind = this.useGun ? 'gun' : 'saber', n = this.up[kind], name = weaponName(kind, n);
+    const kind = this.useGun ? 'gun' : 'saber', n = this.up[kind], name = weaponName(kind, n), plus = this.up[this.useGun ? 'shotPlus' : 'boomPlus'] || 0, better = this.part ? (plus ? ' +' + plus : '') : n ? ' +' + n : '';
+    const level = this.part ? MAX_WEAPON : n, more = 1 + plus * PLUS; // in part 2 the shotgun and the boomerang have their own upgrades
+    if (this.useGun && this.alt) return { gun: true, shotgun: true, name: 'SHOTGUN' + better, damage: Math.max(1, Math.round((3 + level) * CFG.shotgun.power * more)) };
     if (this.useGun) return { gun: true, name, damage: 3 + n };
     const [, color, tint] = SABERS[Math.floor(n / 3)];
+    if (this.alt) return { boomerang: true, name: 'BOOMERANG BLADE' + better, damage: Math.round((16 + level * 16 / 3) * CFG.boomerang.power * more), reach: 40, color, tint };
     const damage = name.startsWith('VOID') ? [106, 109, 111][n % 3] : Math.round(16 + n * 16 / 3); // the Void Saber hits harder than its place in the list, just under the Darksaber
-    return { name, damage, reach: n === MAX_WEAPON ? 70 : 44 + n, color, tint };
+    return { name, damage, reach: n >= MAX_WEAPON ? 52 + n : 44 + n, color, tint };
   }
+  // Which of the four weapons the player has, in the order of WEAPONS
+  owned() {
+    if (this.twist.only !== undefined) return WEAPONS.map((_, i) => i === this.twist.only);
+    return [this.hasSaber, true, !!this.up.shotgun, this.hasSaber && !!this.up.boomerang];
+  }
+  hold(i) { this.useGun = WEAPONS[i].gun; this.alt = WEAPONS[i].alt; this.chargeStart = null; this.swingBuffer = this.gunBuffer = 0; }
+  switchWeapon(i) { // without a number: the next one
+    const have = this.owned(), now = WEAPONS.findIndex(w => w.gun === this.useGun && w.alt === this.alt);
+    if (i === undefined) { i = now; do i = (i + 1) % WEAPONS.length; while (!have[i]); }
+    if (!have[i] || i === now) return;
+    this.hold(i); this.toast(this.weapon().name, 1200);
+  }
+
   jetpack() {
     const n = this.up.jetLevel, more = CFG.jetMore;
     return { name: JETPACKS[n], fuel: CFG.jetFuel + n * more.fuel, speed: CFG.jetSpeed + n * more.speed, power: CFG.jetPower + n * more.power };
   }
-  maxHp() { return Math.min(CFG.maxHealth, CFG.health + MODES[this.mode].health + this.up.health); }
+  maxOf(kind) { return kind === 'shotPlus' || kind === 'boomPlus' ? PART2_MAX.extra : this.part ? PART2_MAX.weapon : MAX_WEAPON; }
+  healthCap() { return this.part ? PART2_MAX.health : CFG.maxHealth; }
+  maxHp() { return Math.min(this.healthCap(), CFG.health + MODES[this.mode].health + this.up.health); }
   maxFood() { return Math.floor(this.maxHp() / 2); } // how much food can be carried
-  foodHeal() { return 1 + Math.floor(this.levelNo / 2); } // 1 in levels 1 and 2, 2 in levels 3 and 4, 3 in levels 5 and 6
-  runSpeed() { return CFG.run * (1 + CFG.speedBoost * this.up.speed); }
+  foodHeal() { return LEVEL.heal || 1 + Math.floor(this.levelNo / 2); } // 1 in levels 1 and 2, 2 in levels 3 and 4, 3 in levels 5 and 6
+  runSpeed() { return CFG.run * (this.twist.run || 1) * (1 + CFG.speedBoost * this.up.speed); }
   anim(key) { this.player.play((this.weapon().gun ? '' : 'saber-') + key, true); }
   frame(n) { this.player.anims.stop(); this.player.setTexture(this.weapon().gun ? 'marine' : 'marine-saber', n); }
 
   // Decides what the next mech drops. A maxed-out upgrade is swapped for one that still helps.
   nextDrop() {
+    if (this.part) {
+      const lying = k => this.pickups.getChildren().some(u => u.kind === k), missing = ['shotgun', 'boomerang'].find(k => !this.up[k] && !lying(k));
+      if (missing) return missing;
+      const useful = k => (k === 'health' ? this.maxHp() < this.healthCap() : (this.up[k] || 0) < this.maxOf(k));
+      for (let i = 0; i < PART2_DROPS.length; i++) { const k = PART2_DROPS[this.up.drops++ % PART2_DROPS.length]; if (useful(k)) return k; }
+      return 'health'; // everything is at its best, so this only heals
+    }
     const full = { health: this.maxHp() >= CFG.maxHealth, weapon: this.up.gun >= MAX_WEAPON && this.up.saber >= MAX_WEAPON, speed: this.up.speed >= CFG.maxSpeedBoosts };
     let kind = DROPS[this.up.drops++ % DROPS.length];
     if (full[kind]) kind = DROPS.find(k => !full[k]) || 'health';
@@ -612,20 +736,26 @@ class Game extends Phaser.Scene {
     this.dropped.add(e.id);
     this.addPickup(e.x, e.homeY - 24, this.nextDrop());
     const beaten = [...this.dropped].filter(id => id !== 'help').length; // a better jetpack comes on top of the usual drop
+    if (beaten === 2 && this.levelNo && !this.part) { // and so does the next gadget
+      const kind = Object.keys(GADGETS).find(k => !this.up[k] && this.pickups.getChildren().every(u => u.kind !== k));
+      if (kind) this.addPickup(e.x, e.homeY - 50, kind);
+    }
     if (this.up.jet && beaten === JET_MECH && this.up.jetLevel + this.pickups.getChildren().filter(u => u.kind === 'jetpack').length < JETPACKS.length - 1) this.addPickup(e.x, e.homeY - 50, 'jetpack');
   }
 
   addPickup(x, y, kind) {
     const u = this.pickups.create(x, y, 'bubble').play('bubble').setDepth(4).setScale(0.8);
-    u.kind = kind; u.icon = this.add.image(x, y, 'icon-' + kind).setDepth(4.1);
+    u.kind = kind; u.icon = this.add.image(x, y, 'icon-' + ({ shotPlus: 'shotgun', boomPlus: 'boomerang' }[kind] || kind)).setDepth(4.1);
   }
 
   upgrade(kind) {
     if (kind === 'lightsaber') { // dropped by the level 1 Guardian
-      this.hasSaber = true; this.useGun = false; this.chargeStart = null; this.invulnUntil = this.now + 9999;
+      this.hasSaber = true; this.useGun = this.alt = false; this.chargeStart = null; this.invulnUntil = this.now + 9999;
       this.toast('YOU GOT A LIGHTSABER!\nTry it: J or X', 3000);
       return void this.time.delayedCall(3000, () => this.finishLevel());
     }
+    if (kind === 'shotPlus' || kind === 'boomPlus') { this.up[kind] = Math.min((this.up[kind] || 0) + 1, this.maxOf(kind)); return this.toast((kind === 'shotPlus' ? 'SHOTGUN' : 'BOOMERANG') + ' UPGRADE: +' + this.up[kind], 3000); }
+    if (GADGETS[kind]) { this.up[kind] = true; return this.toast('YOU GOT A ' + GADGETS[kind][0] + '!\n' + GADGETS[kind][1], 5000); }
     if (kind === 'jetpack' && this.up.jet) { // a better one, from a mech
       this.up.jetLevel = Math.min(this.up.jetLevel + 1, JETPACKS.length - 1); this.up.fuel = this.jetpack().fuel;
       return this.toast(this.jetpack().name + '!\nLonger flights, quicker lift', 3000);
@@ -635,13 +765,14 @@ class Game extends Phaser.Scene {
       this.toast('YOU GOT A JETPACK!\nTry it: hold Space in the air', 4500);
       return void this.time.delayedCall(4500, () => this.finishLevel());
     }
+    if (kind === 'health' && this.maxHp() >= this.healthCap()) { this.hp = Math.min(this.maxHp(), this.hp + 1 + LEVEL.damage); return this.toast('REPAIRED'); }
     if (kind === 'health') {
       this.up.health++; this.hp = Math.min(this.maxHp(), this.hp + 1 + LEVEL.damage); // and heals about one hit
       this.toast('ARMOR PLATING: more max health');
     } else if (kind === 'speed') {
       this.up.speed++; this.toast('SERVO BOOTS: ' + CFG.speedBoost * 100 + '% faster');
     } else {
-      this.up[kind] = Math.min(this.up[kind] + 1, MAX_WEAPON);
+      this.up[kind] = Math.min(this.up[kind] + 1, this.maxOf(kind));
       this.toast((kind === 'gun' ? 'GUN UPGRADE: ' : 'SABER UPGRADE: ') + weaponName(kind, this.up[kind]), 3000);
     }
   }
@@ -726,7 +857,7 @@ class Game extends Phaser.Scene {
 
   hurt(fromX, damage = this.bossActive ? LEVEL.bossDamage : LEVEL.damage) {
     if (this.state !== 'play' || this.now < this.invulnUntil || this.now < this.safeUntil) return false; // nothing can hit you in a dash or dash attack
-    this.hp = Math.max(0, this.hp - damage); this.dashUntil = 0;
+    this.hp = Math.max(0, this.hp - damage * (this.twist.pain || 1)); this.dashUntil = 0; this.hook = null;
     this.invulnUntil = this.now + CFG.invuln; this.stunUntil = this.now + 180; this.chargeStart = null; this.wallLockUntil = 0;
     const push = this.standingOn ? 130 : 60; // gentler in the air, so a hit is less likely to mean a pit
     this.player.setAccelerationX(0).setVelocity(this.player.x < fromX ? -push : push, -150);
@@ -738,7 +869,7 @@ class Game extends Phaser.Scene {
   die() {
     if (this.state !== 'play') return;
     this.hp = 0; this.state = 'dead'; this.deaths++; this.respawnAt = this.now + 1200; this.chargeStart = null;
-    this.player.setAccelerationX(0).setVelocityX(0).setAlpha(1); this.anim('die'); this.swing = null;
+    this.player.setAccelerationX(0).setVelocityX(0).setAlpha(1); this.anim('die'); this.swing = null; this.hook = this.thrown = null;
   }
 
   updatePlayer() {
@@ -769,11 +900,16 @@ class Game extends Phaser.Scene {
     const dir = (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
     if (grounded) this.airDash = true;
     if (this.wallDir && !grounded) { this.wallAt = now; this.lastWall = this.wallDir; }
+    if (grounded || this.wallDir) this.flung = false;
+    const hookDown = pressed('hook');
+    if (hookDown && !this.up.hook && this.levelNo) this.toast('NO GRAPPLING HOOK YET', 1000);
+    else if (hookDown && !this.hook && now >= (this.hookReady || 0) && !stunned) this.throwHook(dir || (p.flipX ? -1 : 1));
+    else if (this.hook && (!down('hook') || now < this.bufferUntil || stunned)) this.dropHook(now < this.bufferUntil && !stunned);
     const nearWall = !grounded && now - this.wallAt < CFG.coyote; // coyote time also works for walls
 
     // Dash: once in the air, refreshed by landing or touching a wall
     const dashing = now < this.dashUntil;
-    if (pressed('dash') && !stunned && !crouch && now >= this.dashReady && (grounded || this.airDash)) {
+    if (pressed('dash') && !this.hook && !stunned && !crouch && now >= this.dashReady && (grounded || this.airDash)) {
       this.dashDir = this.wallDir && !grounded ? -this.wallDir : dir || (p.flipX ? -1 : 1);
       this.dashUntil = now + CFG.dashTime; this.dashReady = now + CFG.dashCooldown; this.airDash = grounded; this.ghostAt = 0;
       this.safeUntil = this.dashUntil + CFG.dashSafe; this.safeMax = now + CFG.dashSafeMax;
@@ -801,18 +937,20 @@ class Game extends Phaser.Scene {
       }
       if (now >= this.dashUntil && now >= this.wallLockUntil) {
         if (dir && !this.swing) p.setFlipX(dir < 0);
-        const target = crouch ? 0 : dir * this.runSpeed(), step = CFG.accel * this.dt;
-        b.velocity.x += Phaser.Math.Clamp(target - b.velocity.x, -step, step);
+        const target = crouch ? 0 : dir * this.runSpeed(), flying = this.flung && Math.abs(b.velocity.x) > this.runSpeed() && b.velocity.x * dir >= 0; // keeps the speed of a swing until landing
+        const step = (flying ? 120 : CFG.accel) * this.dt;
+        if (this.hook) { b.velocity.x += dir * CFG.hook.swing * this.dt; } // pumps the swing
+        else b.velocity.x += Phaser.Math.Clamp(target - b.velocity.x, -step, step);
       }
-      if (b.velocity.y < 0 && !down('jump') && !this.jumpCut && now - this.jumpAt >= CFG.minRise) { b.velocity.y *= 0.6; this.jumpCut = true; }
+      if (b.velocity.y < 0 && !this.hook && !down('jump') && !this.jumpCut && now - this.jumpAt >= CFG.minRise) { b.velocity.y *= 0.6; this.jumpCut = true; }
     }
     // Jetpack: starts once a jump is over and you start to fall, and lifts you while Space is held
-    const vent = !stunned && !this.sinking && now >= this.dashUntil && !down('down') && !(grounded && Math.abs(b.velocity.x) > 60) && VENTS.find(([x, y, h]) => Math.abs(p.x - x) < 20 && b.bottom <= y + 2 && b.bottom > y - h - 20);
+    const vent = !stunned && !this.hook && !this.sinking && now >= this.dashUntil && !down('down') && !(grounded && Math.abs(b.velocity.x) > 60) && VENTS.find(([x, y, h]) => Math.abs(p.x - x) < 20 && b.bottom <= y + 2 && b.bottom > y - h - 20);
     const ceiling = this.bossActive ? GATE_Y - 210 : WORLD_TOP + 30;
-    this.jetting = !stunned && !grounded && now >= this.dashUntil && now >= this.bufferUntil && down('jet') && !down('down') && !this.sinking && this.up.jet && !vent && this.up.fuel > 0 && (this.jetting || b.velocity.y > 40);
+    this.jetting = !stunned && !this.hook && !grounded && now >= this.dashUntil && now >= this.bufferUntil && down('jet') && !down('down') && !this.sinking && this.up.jet && !vent && !this.inStorm() && this.up.fuel > 0 && (this.jetting || b.velocity.y > 40);
     if (this.jetting) {
       const jet = this.jetpack();
-      this.up.fuel = Math.max(0, this.up.fuel - this.dt * 1000); this.jumpCut = true;
+      if (!this.twist.fuel) this.up.fuel = Math.max(0, this.up.fuel - this.dt * 1000); this.jumpCut = true;
       const lift = p.y < ceiling ? 0 : -jet.speed, step = jet.power * this.dt;
       b.velocity.y += Phaser.Math.Clamp(lift - b.velocity.y, -step, step);
     }
@@ -821,31 +959,33 @@ class Game extends Phaser.Scene {
       b.velocity.y += Phaser.Math.Clamp(lift - b.velocity.y, b.velocity.y < lift ? 0 : -step, step); this.jumpCut = true; this.airDash = true;
     }
     // Falling is faster than rising, so jumps feel snappy. Holding toward a wall slides slowly down it.
-    const vy = b.velocity.y, sliding = !grounded && !this.jetting && this.wallDir && dir === this.wallDir && vy > 0;
+    const vy = b.velocity.y, sliding = !grounded && !this.hook && !this.jetting && this.wallDir && dir === this.wallDir && vy > 0;
     if (sliding) { b.velocity.y = Math.min(vy, CFG.wallSlide); this.airDash = true; p.setFlipX(this.wallDir > 0); }
-    b.setGravityY(now < this.dashUntil || this.jetting || vent ? -CFG.gravity : vy > 0 ? CFG.gravity * (CFG.fallMult - 1) : 0);
+    b.setGravityY(now < this.dashUntil || this.jetting || vent ? -this.grav : vy > 0 && !this.hook ? this.grav * (CFG.fallMult - 1) : 0);
     this.updateShadow(b, grounded);
     p.x = Phaser.Math.Clamp(p.x, this.bossActive ? ARENA_L + 10 : 10, !this.bossActive && !this.gateOpen && p.x < GATE_X + 20 ? GATE_X - 15 : WORLD_W - 10); // no flying over the closed gate
 
     if (this.tutorial && !this.bossActive) p.x = Phaser.Math.Clamp(p.x, ...this.lessonEdges());
 
     // Guns fire on press, then charge while held. Swords swing.
-    const gun = this.weapon().gun;
+    const { gun, shotgun, boomerang } = this.weapon();
     if (pressed('eat')) {
       if (now < this.eatReady) this.toast('STILL CHEWING', 600);
       else if (!this.up.food) this.toast('NO FOOD', 1000);
       else if (this.hp >= this.maxHp()) this.toast('HEALTH IS FULL', 1000);
       else { this.eatReady = now + CFG.eatDelay; this.up.food--; this.hp = Math.min(this.maxHp(), this.hp + this.foodHeal()); this.fx('hit', this.player.x, this.player.y); }
     }
-    if (pressed('swap') && this.hasSaber) { this.useGun = !this.useGun; this.chargeStart = null; this.toast(this.weapon().name, 1200); }
+    if (pressed('swap')) this.switchWeapon();
+    this.keys.slots.forEach((ks, i) => { if (ks.map(k => Phaser.Input.Keyboard.JustDown(k)).some(Boolean)) this.switchWeapon(i); });
     const face = p.flipX ? -1 : 1, gx = p.x + face * 22, gy = p.y + (crouch ? 7 : -2);
     const firePressed = pressed('fire'), full = CFG.chargeLevels[CFG.chargeLevels.length - 1].ms;
     if (!down('fire')) this.fireLock = false;
-    if (!gun) this.updateSword(firePressed, face); else this.swing = null;
+    if (!gun && !boomerang) this.updateSword(firePressed, face); else this.swing = null;
+    if (boomerang) this.updateThrow(firePressed, face);
     if (firePressed) this.gunBuffer = now + CFG.attackBuffer;
     const loaded = now >= this.nextShot;
-    if (gun && loaded && now < this.gunBuffer) this.shoot(gx, gy, face, 0); // then holding on charges the next shot
-    if (!gun || now < this.nextShot) this.chargeStart = null;
+    if (gun && loaded && now < this.gunBuffer) if (shotgun) this.blast(gx, gy, face); else this.shoot(gx, gy, face, 0); // then holding on charges the next shot
+    if (!gun || shotgun || now < this.nextShot) this.chargeStart = null;
     else if (down('fire') && this.chargeStart === null && !this.fireLock) this.chargeStart = now;
     if (this.chargeStart !== null) {
       const ms = now - this.chargeStart, expired = ms >= full + CFG.maxHold;
@@ -873,10 +1013,13 @@ class Game extends Phaser.Scene {
     p.setAlpha(now < this.invulnUntil && Math.floor(now / 70) % 2 ? 0.3 : 1);
 
     // Falling with nothing left to land on: no need to wait for the bottom of a tall level
-    const doomed = !(this.up.jet && this.up.fuel) && !grounded && vy > 0 && !WALLS.some(([x, y, w, h]) => Math.abs(x - p.x) < 250 && y + h > b.bottom - 150)
+    if (PITS.some(([x, y, w]) => p.x > x && p.x < x + w && b.y > y + 90)) return this.die();
+    const doomed = !(this.up.jet && this.up.fuel) && !this.hook && !grounded && vy > 0 && !WALLS.some(([x, y, w, h]) => Math.abs(x - p.x) < 250 && y + h > b.bottom - 150)
       && !PLATFORMS.some(([x, y, w]) => y > b.bottom - 150 && x < p.x + 250 && x + w > p.x - 250);
     if (p.y > WORLD_H + 60 || doomed) this.die();
   }
+
+  inStorm() { return PITS.some(([x, , w]) => Math.abs(this.player.x - x - w / 2) < w / 2 + 12); }
 
   startJump() {
     this.bufferUntil = this.coyoteUntil = 0; this.jumpCut = false; this.dashUntil = 0;
@@ -912,7 +1055,7 @@ class Game extends Phaser.Scene {
     const p = this.player, ahead = (p.x - e.x) * e.dir;
     if (Math.abs(p.y - e.y) > 44 || ahead > reach || ahead < (bothSides ? -reach : -12)) return 'miss';
     const swungAt = this.now - this.lastSwingAt, facing = this.swingAll || (e.x - p.x) * this.lastSwingFace > -8;
-    if (!this.useGun && facing && swungAt <= BLOCK.early + BLOCK.late) {
+    if (!this.useGun && !this.alt && facing && swungAt <= BLOCK.early + BLOCK.late) {
       this.swingsUsed = Math.max(0, this.swingsUsed - 1); // a block gives the swing back
       this.lesson.blocks++;
       const x = (p.x + e.x) / 2;
@@ -977,7 +1120,10 @@ class Game extends Phaser.Scene {
       const x = p.x - (p.flipX ? -1 : 1) * 8, y = p.y + 8, n = this.up.jetLevel, long = 12 + n * 3 + Math.random() * 9;
       g.fillStyle([0xff7a2f, 0xff7a2f, 0xff4a3c, 0xa040ff, 0x30c8e8][n], 0.9).fillTriangle(x - 5, y, x + 5, y, x, y + long).fillStyle(0xffe08a).fillTriangle(x - 2.5, y, x + 2.5, y, x, y + long * 0.6);
     }
-    if (w.gun || this.state === 'dead' || this.state === 'title' && !p.visible) return;
+    this.drawHook(g);
+    if (this.thrown) this.drawBoomerang(g, this.thrown.x, this.thrown.y, this.now / 45, this.thrown.color);
+    if (w.boomerang && !this.thrown && this.state !== 'dead' && p.visible) this.drawBoomerang(g, p.x + (p.flipX ? -12 : 12), p.y + (this.crouching ? 7 : 0), p.flipX ? 2.6 : -1.4, w.color, 8);
+    if (w.gun || w.boomerang || this.state === 'dead' || this.state === 'title' && !p.visible) return;
     const face = p.flipX ? -1 : 1, s = this.swing;
     let angle = this.now < this.dashUntil ? 2.9 : -0.9; // held up in front, trailing behind in a dash
     if (s) angle = Phaser.Math.Linear(-2.2, s.spin ? 4 : 0.7, Math.min(1, (this.now - s.start) / 110)) * (this.combo === 1 ? -1 : 1) + (this.combo === 1 ? -0.9 : 0);
@@ -988,7 +1134,8 @@ class Game extends Phaser.Scene {
   drawSaber(g, x, y, face, angle, len, color, alpha = 1) {
     const cos = Math.cos(angle) * face, sin = Math.sin(angle);
     const line = (width, c, a, from, to) => g.lineStyle(width, c, a * alpha).lineBetween(x + cos * from, y + sin * from, x + cos * to, y + sin * to);
-    if (color) { line(6, color, 0.3, 3, len); line(3, color, 0.9, 3, len); line(1.2, 0xffffff, 1, 3, len); }
+    if (color === SABERS[8][1]) { line(8, 0xffffff, 0.16, 3, len + 1); line(5.5, 0xc8c8e0, 0.4, 3, len); line(3.4, color, 1, 3, len); } // the black one glows softly
+    else if (color) { line(6, color, 0.3, 3, len); line(3, color, 0.9, 3, len); line(1.2, 0xffffff, 1, 3, len); }
     else { line(7, 0xffffff, 0.25, 3, len + 1); line(4.5, 0xffffff, 0.95, 3, len + 1); line(2.6, 0x000000, 1, 3, len); } // the Darksaber: black with a white edge
     line(3, 0xa89a70, 1, -3, 3);
   }
@@ -1024,7 +1171,7 @@ class Game extends Phaser.Scene {
   keepFlyersOut() {
     const solids = this.flyerSolids(), { hw, hh } = FLYER;
     this.enemies.getChildren().forEach(e => {
-      if (e.type !== 'flyer' || !e.active) return;
+      if (!flies(e) || !e.active) return;
       const b = e.body;
       for (const [x, y, w, h] of solids) {
         const left = b.center.x + hw - x, right = x + w - b.center.x + hw, up = b.center.y + hh - y, down = y + h - b.center.y + hh, least = Math.min(left, right, up, down);
@@ -1131,7 +1278,134 @@ class Game extends Phaser.Scene {
     s.damage = this.weapon().damage * (charged ? L.times : 1); s.charged = charged; s.hitSet = new Set();
     s.setVelocityX(dir * CFG.shotSpeed);
     this.lesson.charge = Math.max(this.lesson.charge || 0, level);
-    this.nextShot = this.now + CFG.gunReload; this.shootPose = this.now + 140;
+    this.reload = CFG.gunReload; this.nextShot = this.now + this.reload; this.shootPose = this.now + 140;
+  }
+
+  // ---------- Shotgun ----------
+  blast(x, y, dir) {
+    const c = CFG.shotgun, damage = this.weapon().damage;
+    this.gunBuffer = 0; this.dashAttack(100);
+    for (let i = 0; i < c.pellets; i++) {
+      const a = (i / (c.pellets - 1) - 0.5) * 2 * c.spread, s = this.shots.create(x, y, 'bullet').setFlipX(dir < 0).setDepth(6).setScale(0.8);
+      s.body.setSize(10, 6); s.setRotation(a * dir);
+      Object.assign(s, { damage, charged: false, hitSet: new Set(), from: x, seen: i > 0 }); // bosses dodge the whole blast or nothing
+      s.setVelocity(Math.cos(a) * dir * CFG.shotSpeed * 1.5, Math.sin(a) * CFG.shotSpeed * 1.5);
+    }
+    this.fx('hit', x + dir * 4, y); this.cameras.main.shake(70, 0.006);
+    this.reload = c.reload; this.nextShot = this.now + c.reload; this.shootPose = this.now + 180;
+  }
+
+  // ---------- Boomerang blade ----------
+  updateThrow(pressed, face) {
+    if (pressed) this.swingBuffer = this.now + CFG.attackBuffer;
+    if (this.thrown || this.now >= this.swingBuffer || this.now < this.stunUntil) return;
+    const p = this.player, w = this.weapon();
+    this.swingBuffer = 0; this.dashAttack(150); this.threwAt = this.now;
+    this.thrown = { x: p.x + face * 12, y: p.y - 2, vx: face * CFG.boomerang.speed, vy: 0, dir: face, back: false, hit: new Set(), damage: w.damage, color: w.color };
+  }
+
+  moveThrown() {
+    const t = this.thrown, p = this.player, c = CFG.boomerang;
+    if (!t) return;
+    const turn = () => { t.back = true; t.hit.clear(); };
+    if (!t.back) {
+      t.vx -= t.dir * c.slow * this.dt; t.x += t.vx * this.dt;
+      if (t.vx * t.dir <= 0) turn();
+      else if (WALLS.some(([x, y, w, h]) => t.x > x - 4 && t.x < x + w + 4 && t.y > y && t.y < y + h) || this.gate.body.enable && Math.abs(t.x - GATE_X) < 10) { this.fx('hit', t.x, t.y); turn(); }
+    } else { // flies back to you through everything
+      const dx = p.x - t.x, dy = p.y - 2 - t.y, d = Math.hypot(dx, dy), go = c.back * this.dt;
+      if (d <= go + 10) { this.thrown = null; return; }
+      t.x += dx / d * go; t.y += dy / d * go;
+    }
+    const area = new Phaser.Geom.Rectangle(t.x - 13, t.y - 13, 26, 26), touches = o => o.active && o.body.enable && Phaser.Geom.Rectangle.Overlaps(area, o.body);
+    this.enemies.getChildren().slice().forEach(e => {
+      if (t.hit.has(e) || !touches(e) || this.state !== 'play') return;
+      t.hit.add(e);
+      if (e.duelist && e.saber && e.mode !== 'stun' && Math.random() < BLOCK.shots) { // knocked back to you
+        this.fx('hit', t.x, t.y); this.fx('swing1-' + LEVEL.boss.slash, e.x + e.dir * 20, e.y).setFlipX(e.dir < 0);
+        if (!t.back) { turn(); t.hit.add(e); }
+        return;
+      }
+      e.pushDir = Math.sign(e.x - p.x) || t.dir;
+      this.damage(e, t.damage, t.x, t.y);
+    });
+    this.enemyShots.getChildren().slice().forEach(o => { if (touches(o)) { this.fx('hit', o.x, o.y); o.destroy(); } }); // cuts bolts down
+  }
+
+  drawBoomerang(g, x, y, angle, color, size = 11) {
+    const arm = a => [x + Math.cos(a) * size, y + Math.sin(a) * size], [ax, ay] = arm(angle), [bx, by] = arm(angle + 1.9);
+    [[6, color || 0xffffff, 0.35], [3.5, color || 0xffffff, 1], [1.4, color ? 0xffffff : 0x000000, 1]].forEach(([w, c, a]) => g.lineStyle(w, c, a).lineBetween(x, y, ax, ay).lineBetween(x, y, bx, by));
+  }
+
+  // ---------- Grappling hook ----------
+  // Takes the nearest ring ahead. Without one, it flies up and forward until it meets a platform or a wall.
+  throwHook(face) {
+    const p = this.player, { range } = CFG.hook;
+    this.hookReady = this.now + CFG.hook.cooldown;
+    const ring = RINGS.filter(r => r !== this.lastRing || !this.flung).map(([x, y], i, all) => ({ ring: all[i], x, y, d: Math.hypot(x - p.x, y - p.y) })).filter(r => r.d < range && r.y < p.y - 10 && (r.x - p.x) * face > -40).sort((a, b) => a.d - b.d)[0];
+    let best = ring;
+    if (!best) for (const a of [0.95, 0.7, 1.2, 1.5]) { // steepness of the throw
+      const cos = Math.cos(a) * face, sin = Math.sin(a), hits = [];
+      PLATFORMS.forEach(q => { const d = (p.y - q[1] - 12) / sin, x = p.x + cos * d; if (!q[3] && d > 30 && d < range && x > q[0] && x < q[0] + q[2]) hits.push({ x, y: q[1] + 12, d, deck: q }); });
+      WALLS.forEach(([x, y, w, h]) => { const d = ((face > 0 ? x : x + w) - p.x) / cos, at = p.y - sin * d; if (d > 30 && d < range && at > y && at < y + h) hits.push({ x: p.x + cos * d, y: at, d }); });
+      if (hits.length) { best = hits.sort((m, n) => m.d - n.d)[0]; break; }
+    }
+    if (!best) { this.missed = { x: p.x + Math.cos(0.95) * face * range * 0.7, y: p.y - Math.sin(0.95) * range * 0.7, until: this.now + 120 }; return; }
+    const moving = MOVERS.find(m => m.deck === best.deck);
+    this.hook = { x: best.x, y: best.y, length: best.d, least: Math.max(CFG.hook.shortest, best.d * 0.5), deck: moving && moving.deck, off: moving ? best.x - moving.deck[0] : 0 };
+    this.lastRing = best.ring; // in the air, the next throw goes to another one
+    this.fx('hit', best.x, best.y); this.dashUntil = 0; this.airDash = true; this.bufferUntil = 0; this.dropFrom = null;
+    if (this.standingOn) { this.standingOn = null; this.coyoteUntil = 0; p.setVelocityY(-150); }
+  }
+
+  dropHook(jump) {
+    const b = this.player.body;
+    this.hook = null; this.flung = true; this.hookReady = this.now + CFG.hook.cooldown; this.jumpCut = true; this.airDash = true;
+    if (jump) { b.velocity.y = Math.min(b.velocity.y, -CFG.jump); this.startJump(); } else if (b.velocity.y < 40) b.velocity.y -= 70; // a little lift on the way out
+  }
+
+  // Keeps the player on the rope. Runs after every physics step, like landing does.
+  pullRope(b) {
+    const k = this.hook;
+    if (!k || this.state !== 'play') return;
+    if (k.deck) k.x = k.deck[0] + k.off;
+    const step = 1 / 120, dx = b.center.x - k.x, dy = b.center.y - k.y, d = Math.hypot(dx, dy) || 1, nx = dx / d, ny = dy / d;
+    const reel = k.length > k.least ? CFG.hook.reel : 0;
+    k.length = Math.max(k.least, Math.min(k.length, d + 4) - reel * step);
+    if (d < k.length) return;
+    const out = b.velocity.x * nx + b.velocity.y * ny, over = out + reel;
+    if (over > 0) { b.velocity.x -= nx * over; b.velocity.y -= ny * over; }
+    const fix = Math.min(d - k.length, 4);
+    b.position.x -= nx * fix; b.position.y -= ny * fix; b.updateCenter(); this.prevBottom = Math.max(b.bottom, this.prevBottom - 4);
+  }
+
+  // The storm over a chasm with no floor: streaks of wind, and a red glow where you would fall
+  drawStorms(g) {
+    const cam = this.cameras.main;
+    PITS.forEach(([x, y, w]) => {
+      if (x > cam.scrollX + VIEW_W || x + w < cam.scrollX || y < cam.scrollY - 200 || y > cam.scrollY + VIEW_H + 300) return;
+      g.fillStyle(0xa070ff, 0.08).fillRect(x, cam.scrollY, w, VIEW_H);
+      for (let i = 0, n = Math.round(w / 18); i < n; i++) {
+        const sx = x + (i * 83 + this.now * (0.1 + i % 3 * 0.03)) % w, sy = cam.scrollY + i * 61 % VIEW_H;
+        g.fillStyle(0xd0c0ff, 0.35).fillRect(sx, sy, Math.min(14, x + w - sx), 1);
+      }
+      for (let i = 0; i < 6; i++) g.fillStyle(0xff3c28, 0.1 + i * 0.05).fillRect(x, y + 50 + i * 12, w, 12);
+    });
+  }
+
+  drawHook(g) {
+    const p = this.player, cam = this.cameras.main, face = p.flipX ? -1 : 1;
+    const near = this.up.hook && !this.hook && this.state === 'play' && RINGS.find(([x, y]) => Math.hypot(x - p.x, y - p.y) < CFG.hook.range && y < p.y - 10 && (x - p.x) * face > -40);
+    RINGS.forEach(r => {
+      const [x, y] = r;
+      if (Math.abs(x - cam.scrollX - VIEW_W / 2) > VIEW_W / 2 + 20 || Math.abs(y - cam.scrollY - VIEW_H / 2) > VIEW_H / 2 + 20) return;
+      g.lineStyle(5, 0x0a1a2a).strokeCircle(x, y, 9).lineStyle(2.5, r === near ? 0xffffff : 0xffd84a).strokeCircle(x, y, 9);
+      if (r === near) g.lineStyle(1.5, 0xffd84a, 0.5 + 0.5 * Math.sin(this.now / 90)).strokeCircle(x, y, 14);
+    });
+    const end = this.hook || this.missed && this.now < this.missed.until && this.missed;
+    if (!end || this.state !== 'play') return;
+    g.lineStyle(3, 0x0a1a2a).lineBetween(p.x + face * 4, p.y - 6, end.x, end.y).lineStyle(1.4, 0xe8dfc0).lineBetween(p.x + face * 4, p.y - 6, end.x, end.y);
+    g.fillStyle(0xffd84a).fillCircle(end.x, end.y, 3);
   }
 
   // ---------- Enemies ----------
@@ -1139,39 +1413,40 @@ class Game extends Phaser.Scene {
 
   spawnEnemy([type, x, surface, range], id) {
       const t = TYPES[type];
-      const e = this.enemies.create(x, type === 'flyer' ? surface : surface - t.floorGap, type).play(type).setDepth(4);
-      e.body.setSize(t.w, t.h, false).setOffset((e.width - t.w) / 2, type === 'flyer' ? 20 : e.height - t.h);
+      const air = FLIES.includes(type), e = this.enemies.create(x, air ? surface : surface - t.floorGap, type).play(type).setDepth(4).setScale(t.scale || 1);
+      e.body.setSize(t.w, t.h, false).setOffset((e.width - t.w) / 2, air ? t.top || 20 : e.height - t.h);
       const hp = Math.round(t.hp * LEVEL.health);
       Object.assign(e, { id, chasing: false, type, hp, maxHp: hp, homeX: x, homeY: surface, range, dir: -1, mode: 'move', until: this.now + 1500, phase: x, hopAt: 0 });
-      if (type !== 'flyer') this.standOn(e, PLATFORMS.find(([px, py, w]) => py === surface && x >= px && x <= px + w));
+      if (!air) this.standOn(e, PLATFORMS.find(([px, py, w]) => py === surface && x >= px && x <= px + w));
     return e;
   }
 
   // Ground enemies walk only as far as the edges of the deck they stand on, or up to a wall in the way.
   standOn(e, deck) {
     const [gx, y, gw] = deck || [0, 0, 0];
-    e.deck = deck; e.homeY = y; e.homeX = e.x; e.minX = gx + 18; e.maxX = gx + gw - 18;
+    const edge = TYPES[e.type].edge || 18; // how close to the end of a floor it goes
+    e.deck = deck; e.homeY = y; e.homeX = e.x; e.minX = gx + edge; e.maxX = gx + gw - edge;
     WALLS.forEach(([wx, wy, ww, wh]) => {
       if (wy >= y || wy + wh < y - TYPES[e.type].h) return;
-      if (wx > e.x) e.maxX = Math.min(e.maxX, wx - 18); else e.minX = Math.max(e.minX, wx + ww + 18);
+      if (wx > e.x) e.maxX = Math.min(e.maxX, wx - edge); else e.minX = Math.max(e.minX, wx + ww + edge);
     });
     if (e.id < 0) e.minX = Math.max(e.minX, ARENA_L + 20); // called in by a Guardian
   }
 
   // Nobody shoots or jumps at a player waiting at the last checkpoint, unless the player attacked in the last 3 seconds
   atCheckpoint() {
-    const p = this.player, [cx, cy] = CHECKPOINTS[this.checkpoint], attacked = Math.max(this.lastSwingAt, this.nextShot - CFG.gunReload);
+    const p = this.player, [cx, cy] = CHECKPOINTS[this.checkpoint], attacked = Math.max(this.lastSwingAt, this.threwAt || 0, this.nextShot - (this.reload || 0));
     return Math.abs(p.x - cx) < 60 && Math.abs(p.body.bottom - cy) < 20 && this.now - attacked > 3000;
   }
 
   // Ground enemies make low jumps along their own floor, never to another one. Bugs pounce at the player, the others hop closer.
   tryHop(e) {
-    const now = this.now, dx = this.player.x - e.x, dist = Math.abs(dx), bug = e.type === 'walker';
+    const now = this.now, dx = this.player.x - e.x, dist = Math.abs(dx), { min, max, far, chance } = TYPES[e.type].leap || { min: 130, max: 220, far: 60, chance: 0.3 };
     if (this.standingOn !== e.deck || !e.deck || now < e.hopAt) return;
     e.hopAt = now + 300; // think again soon
-    if (this.atCheckpoint() || dist < (bug ? 65 : 130) || dist > (bug ? 130 : 220)) return;
-    const x = Phaser.Math.Clamp(e.x + Math.sign(dx) * (bug ? 105 : 60), e.minX, e.maxX);
-    if (Math.abs(x - e.x) < 40 || Math.random() > 0.3 || !this.hopClear(e, x)) return;
+    if (e.type === 'tank' || this.atCheckpoint() || dist < min || dist > max) return;
+    const x = Phaser.Math.Clamp(e.x + Math.sign(dx) * Math.min(far, dist + 30), e.minX, e.maxX);
+    if (Math.abs(x - e.x) < 40 || Math.random() > chance || !this.hopClear(e, x)) return;
     e.dir = Math.sign(dx); e.setVelocity(0, 0);
     e.hop = { from: e.x, x, at: now + 280 }; // crouches and blinks first
   }
@@ -1185,6 +1460,7 @@ class Game extends Phaser.Scene {
     const { from, x, at } = e.hop, time = Math.sqrt(8 * HOP / CFG.gravity), f = Math.min(1, (this.now - at) / 1000 / time);
     e.setVelocity(0, 0);
     if (f < 0) { e.setAlpha(Math.floor(this.now / 60) % 2 ? 0.5 : 1); return; }
+    if (e.type === 'toad') { e.anims.stop(); e.setFrame(f < 0.6 ? 2 : 3); if (f >= 1) e.play('toad'); }
     e.setPosition(Phaser.Math.Linear(from, x, f), e.homeY - TYPES[e.type].floorGap - HOP * 4 * f * (1 - f));
     if (f < 1) return;
     e.hop = null; e.hopAt = this.now + 900 / LEVEL.speed; e.until = Math.max(e.until, this.now + 250);
@@ -1203,13 +1479,13 @@ class Game extends Phaser.Scene {
   }
 
   damage(e, amount, x, y) {
-    e.hp -= amount; e.flashUntil = this.now + 70;
-    if (e.type !== 'biped') e.staggerUntil = this.now + 160; // mechs are too heavy to knock back
+    e.hp -= amount * (this.twist.power || 1); e.flashUntil = this.now + 70;
+    if (!MECHS.includes(e.type)) e.staggerUntil = this.now + 160; // mechs are too heavy to knock back
     this.fx('hit', x, y);
     if (e.hp > 0) return;
     if (e === this.boss) return this.win();
     this.lesson.kills++;
-    if (e.type === 'biped' && !this.tutorial) this.dropUpgrade(e);
+    if (MECHS.includes(e.type) && !this.tutorial) this.dropUpgrade(e);
     this.fx('boom', e.x, e.y); this.cameras.main.shake(70, 0.005); e.destroy();
   }
 
@@ -1222,17 +1498,22 @@ class Game extends Phaser.Scene {
       const t = { ...base, speed: base.speed * LEVEL.speed, chase: base.chase * LEVEL.speed };
       e.setAlpha(now < (e.flashUntil || 0) ? 0.4 : 1);
       if (e.hop) { this.updateHop(e); return void e.setFlipX(t.facesLeft ? e.dir > 0 : e.dir < 0); }
-      if (e.type !== 'flyer' && Math.abs(dx) > 400) return void e.setVelocity(0, 0);
+      if (!flies(e) && Math.abs(dx) > 400) return void e.setVelocity(0, 0);
 
       const dist = Phaser.Math.Distance.Between(e.x, e.y, p.x, p.y);
 
       if (now < e.staggerUntil && !(e.type === 'knight' && e.mode !== 'move')) {
-        const stop = e.type !== 'flyer' && (e.pushDir < 0 ? e.x <= e.minX : e.x >= e.maxX);
+        const stop = !flies(e) && (e.pushDir < 0 ? e.x <= e.minX : e.x >= e.maxX);
         e.setVelocity(stop ? 0 : e.pushDir * 110, 0);
         return;
       }
-      if (e.type === 'flyer') {
+      if (flies(e)) {
         this.updateFlyer(e, t, dist);
+        if (e.type === 'eye' && e.mode === 'chase') { // blinks, then shoots
+          if (e.shootAt && now > e.shootAt) { e.shootAt = 0; e.until = now + 2400 / LEVEL.speed; this.enemyShot(e.x, e.y, Math.atan2(p.y - e.y, p.x - e.x)); }
+          else if (e.shootAt) e.setAlpha(Math.floor(now / 70) % 2 ? 0.45 : 1);
+          else if (now > e.until && dist < 210 && Math.abs(p.y - e.y) < 110 && !this.atCheckpoint()) e.shootAt = now + 550;
+        } else e.shootAt = 0;
       } else if (e.type === 'knight' && e.mode !== 'move') {
         // Fights like the player: a full combo of swings, then a rest as long as the player's.
         // The raised, blinking saber is the warning. Swing at the same moment to block.
@@ -1256,6 +1537,13 @@ class Game extends Phaser.Scene {
             else { e.mode = 'move'; e.until = now + (e.swings > 0 ? 250 : CFG.comboReset); }
           }
         } else if (now > e.until) { e.mode = 'move'; e.until = now + 200; } // off balance after a block
+      } else if (e.type === 'tank' && e.mode === 'aim') { // a big, slow shell straight ahead: jump over it or duck out of the way
+        e.setVelocityX(0).setAlpha(Math.floor(now / 80) % 2 ? 0.5 : 1);
+        if (now > e.until) {
+          const s = this.enemyShots.create(e.x + e.dir * 52, e.y - 2, 'charged').play('charged').setFlipX(e.dir < 0).setDepth(6).setScale(0.7);
+          s.body.setSize(30, 24); s.setVelocityX(e.dir * 165 * Math.max(1, LEVEL.speed)); this.fx('hit', s.x, s.y);
+          e.mode = 'move'; e.until = now + 2400 / LEVEL.speed;
+        }
       } else if (e.type === 'biped' && e.mode === 'aim') {
         e.setVelocityX(0).setAlpha(Math.floor(now / 80) % 2 ? 0.5 : 1);
         if (now > e.until) {
@@ -1284,6 +1572,7 @@ class Game extends Phaser.Scene {
             }
           }
         }
+        if (e.type === 'tank' && now > e.until && Math.abs(dx) < 260 && Math.abs(p.y - e.y) < 50 && !this.atCheckpoint()) { e.mode = 'aim'; e.until = now + 750; e.dir = Math.sign(dx) || 1; }
         if (e.type === 'biped' && now > e.until && Math.abs(dx) < 200 && Math.abs(p.y - e.y) < 70 && !this.atCheckpoint()) {
           e.mode = 'aim'; e.until = now + 550; e.dir = Math.sign(dx) || 1;
         }
@@ -1306,11 +1595,13 @@ class Game extends Phaser.Scene {
       this.patrol(e, t.speed);
       return void e.setVelocityY(Phaser.Math.Clamp((e.homeY + Math.sin(now / 300 + e.phase) * 10 - e.y) * 4, -60, 60));
     }
-    if (e.mode === 'chase') { tx = p.x; ty = p.y; }
+    const hover = e.type === 'eye' && e.mode === 'chase' && dist < 150; // an eye stays above you, out of reach
+    if (hover) { tx = p.x + (Math.sign(e.x - p.x) || 1) * 105; ty = p.y - 55; }
+    else if (e.mode === 'chase') { tx = p.x; ty = p.y; }
     else if (e.mode === 'home') { tx = e.homeX; ty = e.homeY; }
     else { tx = e.x + e.awayX * 100; ty = e.y - 70; }
     let turn = 4;
-    if (e.mode === 'chase' || e.mode === 'home') {
+    if ((e.mode === 'chase' || e.mode === 'home') && !hover) {
       let map;
       if (e.mode === 'home') map = e.homeMap = e.homeMap || this.flightMap(tx, ty);
       else { // one map to the player, shared by all flyers
@@ -1323,11 +1614,12 @@ class Game extends Phaser.Scene {
     const a = Math.atan2(ty - e.body.center.y, tx - e.x), k = Math.min(1, this.dt * turn);
     let vx = Math.cos(a) * speed, vy = Math.sin(a) * speed;
     this.enemies.getChildren().forEach(o => { // keep flyers from stacking on each other
-      const d = o === e || o.type !== 'flyer' ? 99 : Phaser.Math.Distance.Between(e.x, e.y, o.x, o.y);
+      const d = o === e || !flies(o) ? 99 : Phaser.Math.Distance.Between(e.x, e.y, o.x, o.y);
       if (d < 34) { vx += Math.sign(e.x - o.x || 1) * 50; vy += Math.sign(e.y - o.y || 1) * 30; }
     });
     e.setVelocity(Phaser.Math.Linear(e.body.velocity.x, vx, k), Phaser.Math.Linear(e.body.velocity.y, vy, k));
-    if (e.mode !== 'retreat' && Math.abs(tx - e.x) > 6) e.dir = Math.sign(tx - e.x);
+    if (hover) e.dir = Math.sign(p.x - e.x) || 1;
+    else if (e.mode !== 'retreat' && Math.abs(tx - e.x) > 6) e.dir = Math.sign(tx - e.x);
   }
 
   flyerRetreat(e) {
@@ -1336,7 +1628,7 @@ class Game extends Phaser.Scene {
   }
 
   patrol(e, speed) {
-    const ground = e.type !== 'flyer';
+    const ground = !flies(e);
     if (e.bumped) { e.dir = -e.bumped; e.bumped = 0; } // turn around at a wall
     else if (e.x < e.homeX - e.range || ground && e.x < e.minX) e.dir = 1;
     else if (e.x > e.homeX + e.range || ground && e.x > e.maxX) e.dir = -1;
@@ -1372,7 +1664,7 @@ class Game extends Phaser.Scene {
   // Every attack blinks first. Later Guardians know more attacks, use them faster and call for help.
   updateBoss(b) {
     if (b.duelist) return this.updateDuel(b);
-    const no = this.levelNo + 1, quick = 1 + (LEVEL.speed - 1) / 2;
+    const no = LEVEL.boss.rank || this.levelNo + 1, quick = 1 + (LEVEL.speed - 1) / 2;
     const p = this.player, now = this.now, rage = b.hp <= LEVEL.bossHealth * LEVEL.rage;
     const next = (mode, ms) => { b.mode = mode; b.until = now + ms; };
     const faceP = () => { b.dir = p.x < b.x ? -1 : 1; };
@@ -1448,7 +1740,7 @@ class Game extends Phaser.Scene {
     const { kind, name } = LEVEL.boss;
     const b = this.boss = this.enemies.create(ARENA_L + 420, GATE_Y - 34, kind === 'gun' ? 'trooper' : 'knight').setDepth(4).setScale(1.4);
     b.body.setSize(20, 34, false).setOffset(27.5, 14);
-    Object.assign(b, { duelist: true, saber: kind !== 'gun', hp: LEVEL.bossHealth, mode: 'stalk', until: this.now + 1200, dir: -1, vy: 0, moves: 0, dodgeAt: 0, chaseAt: 0, climbAt: 0, dropUntil: 0, comboAt: 0, escapeAt: 0, keep: 0, grounded: true });
+    Object.assign(b, { duelist: true, saber: kind !== 'gun', hp: LEVEL.bossHealth, mode: 'stalk', until: this.now + 1200, dir: -1, vy: 0, moves: 0, dodgeAt: 0, chaseAt: 0, climbAt: 0, dropUntil: 0, comboAt: 0, escapeAt: 0, keep: 0, grounded: true, calls: 0, drops: 0, rainAt: 0, blinkAt: this.now + 5000 });
     this.toast(name + (b.saber ? '\nSwing at the same time to block its saber' : ''), 3000);
   }
 
@@ -1468,6 +1760,17 @@ class Game extends Phaser.Scene {
     b.setAlpha(now < (b.flashUntil || 0) ? 0.5 : 1);
     let vx = 0;
 
+    if (LEVEL.boss.calls && b.calls < 2 && b.hp < LEVEL.bossHealth * (2 - b.calls) / 3) { // help arrives at two thirds and one third health
+      b.calls++;
+      [-160, 160].forEach(dx => this.spawnEnemy(['flyer', Phaser.Math.Clamp(b.x + dx, ARENA_L + 40, WORLD_W - 40), GATE_Y - 170, 40], -1));
+      this.toast(LEVEL.boss.name + ' CALLS FOR HELP', 1500);
+    }
+    if (LEVEL.boss.rain && rage && b.mode !== 'stun' && now > b.rainAt) { // once it is angry, bolts fall around you every few seconds
+      const first = b.drops <= 0; if (first) b.drops = 5;
+      const x = Phaser.Math.Clamp(p.x + Phaser.Math.Between(-100, 100), ARENA_L + 10, WORLD_W - 10);
+      this.enemyShot(x, this.cameras.main.scrollY - 10, Math.PI / 2, 1.1);
+      b.rainAt = now + (--b.drops > 0 ? 260 : 5000);
+    }
     if (LEVEL.boss.waves && !b.angry && b.grounded && b.hp < LEVEL.bossHealth / 2 && b.mode !== 'slash') { // second phase
       b.angry = true; b.waveAt = 0; next('power', 1100);
       this.toast(LEVEL.boss.name + ' IS FURIOUS\nJump over its waves, or cut them', 3000);
@@ -1508,7 +1811,8 @@ class Game extends Phaser.Scene {
 
       if (b.mode === 'stalk' && b.grounded) {
         if (this.duelClimb(b, quick)) return this.moveDuelist(b, b.mode === 'leap' ? b.leapX : 0);
-        if (dist > (b.saber ? 170 : 260) && now > b.chaseAt) { b.chaseAt = now + 1500 / quick; dash(b.dir, true); } // closes the distance
+        if (LEVEL.boss.blink && b.saber && !resting && now > b.blinkAt && dist > 90) { b.blinkAt = now + 6000; b.keep = b.until; next('blink', 600); }
+        else if (dist > (b.saber ? 170 : 260) && now > b.chaseAt) { b.chaseAt = now + 1500 / quick; dash(b.dir, true); } // closes the distance
         else if (both && now > b.until && (b.saber ? b.moves >= 1 : b.moves >= 3 && now > b.comboAt)) { b.moves = 0; b.saber = !b.saber; this.fx('hit', b.x, b.y); }
         else if (now > b.until) {
           const r = Math.random();
@@ -1547,6 +1851,13 @@ class Game extends Phaser.Scene {
       vx = b.leapX;
       if (b.grounded && b.vy >= 0 && now > b.until - 1900) {
         if (b.attacks) windup(180); else { b.mode = 'stalk'; b.until = Math.max(b.keep, now + 120); }
+      }
+    } else if (b.mode === 'blink') { // fades away, then appears behind you with its saber raised
+      b.setAlpha(Math.max(0.1, (b.until - now) / 600));
+      if (now > b.until) {
+        const floor = this.standingOn || [0, GATE_Y];
+        this.fx('hit', b.x, b.y); b.x = Phaser.Math.Clamp(p.x + (p.flipX ? 60 : -60), ARENA_L + 24, WORLD_W - 24); b.y = Math.min(floor[1], GATE_Y) - 34; b.vy = 0; b.body.reset(b.x, b.y);
+        this.fx('hit', b.x, b.y); b.dir = p.x < b.x ? -1 : 1; b.swings = Math.max(2, ENEMY_COMBO[this.levelNo] - 2); b.lunge = false; next('windup', 620 / LEVEL.pace);
       }
     } else if (b.mode === 'dash') {
       vx = b.dashDir * 380; if (Math.floor(now / 40) % 2) this.ghost(b);
@@ -1624,23 +1935,29 @@ class Game extends Phaser.Scene {
       this.cameras.main.shake(120, 0.01);
       if (i === 8) b.destroy();
     });
-    if (this.levelNo < 2 && !this.tutorial) this.time.delayedCall(1500, () => this.dropPrize(x));
+    if (this.levelNo < 2 && !this.tutorial && !this.daily) this.time.delayedCall(1500, () => this.dropPrize(x));
     else this.finishLevel();
   }
 
   finishLevel() {
     this.state = 'win'; this.canRestart = false; this.suitsBefore = this.suitsBefore || suitsOpen();
-    if (!this.tutorial) {
+    this.hook = this.thrown = null;
+    if (!this.tutorial && !this.daily) {
       this.oldLevelBest = Board.levelDone(this.levelNo, this.score(this.levelTime), this.mode === 'normal' ? undefined : this.mode);
       this.savePath();
       if (this.deaths === this.levelDeaths) Board.save('flawless', true);
-      if (!this.solo && this.mode === 'hard' && this.levelNo === LEVELS.length - 1) Board.save('hard-win', true);
+      if (!this.solo && this.mode === 'hard' && !this.part && this.lastLevel()) Board.save('hard-win', true);
     }
     this.player.setAccelerationX(0).setVelocityX(0).setAlpha(1); this.anim('idle'); this.swing = null;
     this.chargeGlow.setVisible(false); this.charge = this.level = 0;
     this.time.delayedCall(this.levelNo > 1 || this.tutorial ? 2200 : 300, () => {
-      this.picks = this.solo || this.levelNo === LEVELS.length - 1 ? 0 : 2; $('toast').textContent = '';
-      if (!this.solo && this.levelNo === LEVELS.length - 1) Board.finish({ ms: this.score(this.playTime), mode: this.mode === 'normal' ? undefined : this.mode, note: 'Your time: ' + this.scoreText(this.playTime), deaths: this.deaths, splits: this.splits.map(ms => this.score(ms)), ups: this.starts }, () => this.showClear()); else this.showClear();
+      this.picks = this.solo || this.lastLevel() ? 0 : 2; $('toast').textContent = '';
+      const run = { ms: this.score(this.playTime), mode: MODES[this.mode].score === 1 ? undefined : this.mode, note: 'Your time: ' + this.scoreText(this.playTime), deaths: this.deaths };
+      if (this.daily) Board.finish({ ...run, list: 'daily/' + this.daily.date }, () => this.showClear());
+      else if (!this.solo && this.lastLevel()) {
+        if (!this.part) Board.save('part', 1); // the title screen offers part 2 next
+        Board.finish({ ...run, list: this.part ? 'part2' : undefined, splits: this.splits.map(ms => this.score(ms)), ups: this.starts }, () => this.showClear());
+      } else this.showClear();
     });
   }
 
@@ -1650,6 +1967,10 @@ class Game extends Phaser.Scene {
       this.canRestart = true;
       return showMsg('<b>TUTORIAL DONE</b>\nYou know everything you need. Great job!\nReal levels are bigger, with more enemies, but the moves are the same.\nIf a fight is hard, dash away, eat, and try again.\n\nEnter: start the real game\nT: title screen');
     }
+    if (this.daily) {
+      this.canRestart = true;
+      return showMsg('<b>DAILY CHALLENGE DONE</b>\n' + LEVEL.name + ', ' + this.twist.name + '\nTime ' + Board.time(this.playTime) + ', your best today ' + Board.time(Board.dailyBest(this.daily.date) || this.playTime) + '\nDeaths ' + this.deaths + '\n\nTomorrow there is a new level!\n\nEnter: play it again\nL: today\'s leaderboard\nT: title screen');
+    }
     const old = this.oldLevelBest, final = Math.round(this.score(this.levelTime)), faster = !old || final < old;
     const won = medal(this.levelNo, final), better = { BRONZE: ['silver', 1500], SILVER: ['gold', 1000] }[won];
     const suits = SUITS.filter((s, i) => suitsOpen()[i] && !this.suitsBefore[i]).map(s => '\n<i>NEW SUIT: ' + s.name + '! Press C on the title screen</i>').join('');
@@ -1658,28 +1979,34 @@ class Game extends Phaser.Scene {
       this.canRestart = true;
       return showMsg('<b>LEVEL ' + (this.levelNo + 1) + ' CLEAR</b>' + time + '\nGems ' + this.gems + ' / ' + GEMS.length + ', deaths ' + this.deaths + '\n\nEnter: play it again\nL: leaderboard for this level\nT: title screen');
     }
-    const last = this.levelNo === LEVELS.length - 1, full = k => this.up[k] >= MAX_WEAPON;
-    if (full('gun') && full('saber')) this.picks = 0;
+    const last = this.lastLevel(), choices = this.choices(), full = k => (this.up[k] || 0) >= this.maxOf(k);
+    if (choices.every(([k]) => full(k))) this.picks = 0;
     this.canRestart = this.picks === 0;
-    const row = (key, kind, label) => key + ': ' + label + '  ' + weaponName(kind, this.up[kind]) + (full(kind) ? ' (best)' : this.picks ? ' > ' + weaponName(kind, this.up[kind] + 1) : '');
-    showMsg('<b>' + (last ? 'YOU WIN' : 'LEVEL ' + (this.levelNo + 1) + ' CLEAR') + '</b>' +
+    const name = (k, n) => (k === 'gun' || k === 'saber' ? weaponName(k, n) : n ? '+' + n : 'no upgrades');
+    const rows = choices.map(([k, label], i) => i + 1 + ': ' + label + '  ' + name(k, this.up[k] || 0) + (full(k) ? ' (best)' : this.picks ? ' > ' + name(k, (this.up[k] || 0) + 1) : '')).join('\n');
+    showMsg('<b>' + (last ? 'YOU WIN' : 'LEVEL ' + (this.levelNo + 1) + ' CLEAR') + '</b>' + (last ? '\nPart ' + (this.part + 1) + ' finished!' : '') +
       time + '\nRun ' + this.scoreText(this.playTime) + this.versusBest() + '\nGems ' + this.gems + ' / ' + GEMS.length + ', deaths ' + this.deaths +
-      (last ? '\n\nPress Enter to play again' : '\n\n' + (this.picks ? 'Choose ' + this.picks + ' weapon upgrade' + (this.picks > 1 ? 's' : '') + ':' : 'Your weapons:') +
-        '\n' + row('1', 'saber', 'Lightsaber') + '\n' + row('2', 'gun', 'Blaster') +
-        (this.picks ? '\n\nPress 1 or 2' : '\n\nNext: ' + LEVELS[this.levelNo + 1].name + '\nPress Enter to continue')));
+      (last ? (this.part ? (Board.best(0) ? '\n\nThe whole game is finished. You are a legend!' : '\n\nNow try part 1!') : '\n\n<i>PART 2 IS NEXT: a strange planet, and six new levels!</i>') + '\nPress Enter for the title screen' : '\n\n' + (this.picks ? 'Choose ' + this.picks + ' weapon upgrade' + (this.picks > 1 ? 's' : '') + ':' : 'Your weapons:') +
+        '\n' + rows +
+        (this.picks ? '\n\nPress a number' : '\n\nNext: ' + LEVELS[this.levelNo + 1].name + '\nPress Enter to continue')));
   }
 
   // How far ahead of or behind your fastest run you are
   versusBest() {
-    const best = Board.best(), then = best && best.splits && best.splits[this.levelNo];
-    if (!then || this.levelNo === LEVELS.length - 1) return '';
+    const best = Board.best(this.part), then = best && best.splits && best.splits[this.levelNo % PART_SIZE];
+    if (!then || this.lastLevel()) return '';
     const d = this.score(this.playTime) - then;
     return '\n' + Board.time(Math.abs(d)) + (d <= 0 ? ' AHEAD of' : ' behind') + ' your best run';
   }
 
-  pick(kind) {
-    if (this.picks <= 0 || this.up[kind] >= MAX_WEAPON) return;
-    this.up[kind]++; this.picks--; this.showClear();
+  choices() {
+    return [['saber', 'Saber'], ['gun', 'Blaster'], ...(this.part && this.up.shotgun ? [['shotPlus', 'Shotgun']] : []), ...(this.part && this.up.boomerang ? [['boomPlus', 'Boomerang']] : [])];
+  }
+
+  pick(no) {
+    const kind = (this.choices()[no] || [])[0];
+    if (!kind || this.picks <= 0 || (this.up[kind] || 0) >= this.maxOf(kind)) return;
+    this.up[kind] = (this.up[kind] || 0) + 1; this.picks--; this.showClear();
   }
 
   // ---------- Shared ----------
@@ -1694,6 +2021,7 @@ class Game extends Phaser.Scene {
     this.dt = delta / 1000; this.now += delta;
     const start = this.keys.start.map(k => Phaser.Input.Keyboard.JustDown(k)).some(Boolean);
 
+    if (this.state === 'title' && start && this.shownPart()) return void this.startRun();
     if (this.state === 'title' && start) { this.state = 'play'; showMsg(''); this.announceLevel(); }
     if ((this.state === 'play' || this.state === 'dead') && this.clockOn) { this.playTime += delta; this.levelTime += delta; }
     this.moveDecks();
@@ -1701,21 +2029,24 @@ class Game extends Phaser.Scene {
       this.updatePlayer();
       this.updateProgress();
     } else if (this.state === 'dead' && this.now > this.respawnAt) this.respawn();
-    else if (this.state === 'win' && this.picks > 0) { const [one, two] = this.keys.pick.map(ks => ks.map(k => Phaser.Input.Keyboard.JustDown(k)).some(Boolean)); if (one) this.pick('saber'); else if (two) this.pick('gun'); }
+    else if (this.state === 'win' && this.picks > 0) this.keys.slots.forEach((ks, i) => { if (ks.map(k => Phaser.Input.Keyboard.JustDown(k)).some(Boolean)) this.pick(i); });
     else if (this.state === 'win' && this.canRestart && start) {
       this.canRestart = false; showMsg('');
       if (this.tutorial) return void this.scene.restart({ go: true });
+      if (this.daily) return void this.playDaily(this.daily);
       if (this.solo) return void this.playLevel(this.levelNo);
       const next = this.levelNo + 1;
-      return void this.scene.restart(next < LEVELS.length ? { level: next, up: this.up, deaths: this.deaths, playTime: this.playTime, splits: this.splits, starts: this.starts } : {});
+      return void this.scene.restart(!this.lastLevel() ? { level: next, up: this.up, deaths: this.deaths, playTime: this.playTime, splits: this.splits, starts: this.starts } : {});
     }
 
     if (this.state === 'play' || this.state === 'dead') this.updateEnemies();
+    this.moveThrown();
     if (this.state !== 'play') this.chargeGlow.setVisible(false);
 
     const cam = this.cameras.main;
     [this.shots, this.enemyShots].forEach(g => g.getChildren().slice().forEach(s => {
       if (s.x < cam.scrollX - 30 || s.x > cam.scrollX + VIEW_W + 30 || s.y < cam.scrollY - 30 || s.y > cam.scrollY + VIEW_H + 30) s.destroy();
+      else if (s.from !== undefined && Math.abs(s.x - s.from) > CFG.shotgun.range) s.destroy(); // pellets don't fly far
       else if (WALLS.some(([x, y, w, h]) => s.x > x && s.x < x + w && s.y > y && s.y < y + h)) { this.fx('hit', s.x, s.y); s.destroy(); }
       else if (g === this.shots && this.gate.body.enable && Math.abs(s.x - GATE_X) < 8) { this.fx('hit', s.x, s.y); s.destroy(); }
     }));
@@ -1728,7 +2059,7 @@ class Game extends Phaser.Scene {
       if (d < 110 && this.state === 'play') this.physics.moveToObject(u, this.player, 160); else u.setVelocity(0, 0);
       u.icon.setPosition(u.x, u.y);
     });
-    if (this.state !== 'title') Music.play(this.state === 'win' ? 'win' : this.boss ? 'boss' : 'explore');
+    if (this.state !== 'title') Music.play(this.state === 'win' ? 'win' : this.boss ? 'boss' : LEVEL.alien ? 'planet' : 'explore');
     this.updateHud(); this.drawMap(cam);
   }
 
@@ -1742,6 +2073,8 @@ class Game extends Phaser.Scene {
     if (ready && !HINTS.vent && VENTS.some(([vx, vy]) => near(vx, vy))) { HINTS.vent = true; this.toast('AIR VENT\nStand or jump in it for a free lift. Hold Down to sink', 4500); }
     if (ready && !HINTS.laser && LASERS.some(([lx, ly]) => near(lx, ly))) { HINTS.laser = true; this.toast('LASER\nWait until it turns off, or dash through it', 4500); }
     if (ready && !HINTS.mover && MOVERS.some(m => near(m.x, m.deck[1]))) { HINTS.mover = true; this.toast('MOVING PLATFORM\nWait until it is close, then jump', 4500); }
+    if (ready && !HINTS.pit && PITS.some(([hx, hy]) => near(hx, hy))) { HINTS.pit = HINTS.ring = true; this.toast('NO FLOOR DOWN THERE!\nThe storm stops jetpacks. Jump, hold F to swing, let go on the way up', 6000); }
+    if (ready && !HINTS.ring && this.up.hook && RINGS.some(([rx, ry]) => near(rx - 112, ry + 120))) { HINTS.ring = true; this.toast('RING\nJump and hold F to swing. Let go of F on the way up', 5000); }
     this.regrowFood();
     const x = this.player.x;
     if (x > GATE_X - 800 && Math.abs(this.player.y - GATE_Y) < 500) this.stockPile(this.maxFood());
@@ -1777,16 +2110,16 @@ class Game extends Phaser.Scene {
       g.fillStyle(0x000000, 0.8).fillRect(Math.round(x - w / 2) - 1, Math.round(y) - 1, w + 2, 4);
       g.fillStyle(color).fillRect(Math.round(x - w / 2), Math.round(y), Math.ceil(w * Phaser.Math.Clamp(part, 0, 1)), 2);
     };
-    this.drawWarning(g); this.drawVents();
+    this.drawWarning(g); this.drawVents(); this.drawStorms(this.air);
     this.enemies.getChildren().forEach(e => {
       if (!TYPES[e.type] || !e.active) return; // the Guardian has its own big bar
       const part = e.hp / e.maxHp;
-      bar(e.body.center.x, e.body.y - 7, e.type === 'biped' ? 30 : 22, part, part > 0.6 ? 0x5fe08a : part > 0.3 ? 0xffb347 : 0xff5a3c);
+      bar(e.body.center.x, e.body.y - 7, e.type === 'tank' ? 44 : e.type === 'biped' ? 30 : 22, part, part > 0.6 ? 0x5fe08a : part > 0.3 ? 0xffb347 : 0xff5a3c);
     });
-    if (this.state === 'play' && !this.useGun && this.swingsLeft() <= 0)
+    if (this.state === 'play' && !this.useGun && !this.alt && this.swingsLeft() <= 0)
       bar(this.player.x, this.player.body.y - 8, 22, (this.now - this.lastSwingAt) / CFG.comboReset, 0xffb347);
     if (this.state === 'play' && this.useGun && this.now < this.nextShot)
-      bar(this.player.x, this.player.body.y - 8, 22, 1 - (this.nextShot - this.now) / CFG.gunReload, 0x48b8ff);
+      bar(this.player.x, this.player.body.y - 8, 22, 1 - (this.nextShot - this.now) / this.reload, 0x48b8ff);
   }
 
   // Shows on the floor what a mech boss is about to do
@@ -1853,11 +2186,11 @@ class Game extends Phaser.Scene {
     $('fuelBox').hidden = !this.up.jet; $('fuel').style.width = this.up.fuel / this.jetpack().fuel * 100 + '%'; $('fuel').parentNode.style.width = 9 * this.jetpack().fuel / CFG.jetFuel + 'cqw'; // a bigger tank has a longer bar
     $('lesson').hidden = !this.tutorial || this.state !== 'play' || this.bossActive;
     if (!$('lesson').hidden) { const text = this.lessonText(); if (text !== this.lessonShown) $('lesson').innerHTML = this.lessonShown = text; }
-    $('time').textContent = this.tutorial ? '' : (this.mode === 'normal' ? (this.solo ? 'TIME ' : 'RUN ') : this.mode.toUpperCase() + ' ') + Board.time(this.playTime).slice(0, -1);
+    $('time').textContent = this.tutorial ? '' : (this.daily ? 'DAILY ' : this.mode === 'normal' ? (this.solo ? 'TIME ' : 'RUN ') : this.mode.toUpperCase() + ' ') + Board.time(this.playTime).slice(0, -1);
     const w = this.weapon();
-    $('ammo').textContent = (this.tutorial ? '' : 'LV' + (this.levelNo + 1) + '  ') + w.name;
-    $('combo').textContent = w.gun ? '' : 'COMBO ' + '\u25A0'.repeat(Math.max(0, this.swingsLeft())) + '\u25A1'.repeat(this.swingsUsed);
-    $('chargeBox').style.visibility = w.gun ? 'visible' : 'hidden';
+    $('ammo').textContent = (this.tutorial || this.daily ? '' : 'LV' + (this.levelNo + 1) + '  ') + w.name;
+    $('combo').textContent = w.gun || w.boomerang ? '' : 'COMBO ' + '\u25A0'.repeat(Math.max(0, this.swingsLeft())) + '\u25A1'.repeat(this.swingsUsed);
+    $('chargeBox').style.visibility = w.gun && !w.shotgun ? 'visible' : 'hidden';
     $('charge').style.width = (this.charge || 0) * 100 + '%';
     $('charge').style.background = ['#2b6c99', '#48b8ff', '#ffb347', '#fff'][this.level || 0];
     if (this.chargeEnding && this.charge && Math.floor(this.now / 80) % 2) $('charge').style.background = '#ff5a3c';
@@ -1885,8 +2218,11 @@ window.addEventListener('keydown', e => {
   if (e.key === 'm' || e.key === 'M') { Music.setMuted(!Music.muted); $('muted').hidden = !Music.muted; }
   const s = game.scene.scenes[0], paused = game.scene.isPaused(s);
   const key = e.key.toLowerCase(), cleared = s.solo && s.state === 'win' && s.canRestart; // cleared: the end of a single level
-  if (key === 'l' && (paused || s.state === 'title' || cleared)) return void Board.show(null, s.solo && !s.tutorial ? s.levelNo + 1 : 0);
-  if (s.state === 'title' && Board.best() && /^[1-6]$/.test(key)) { Music.start(); return void s.playLevel(key - 1); }
+  if (key === 'l' && (paused || s.state === 'title' || cleared)) return void Board.show(null, s.daily ? 'daily' : s.solo && !s.tutorial ? s.levelNo + 1 : (s.state === 'title' ? s.shownPart() : s.part) ? 'part2' : 0);
+  if (s.state === 'title' && Board.best(s.shownPart()) && /^[1-6]$/.test(key)) { Music.start(); return void s.playLevel(s.shownPart() * PART_SIZE + key * 1 - 1); }
+  if (s.state === 'title' && e.altKey && e.code === 'KeyD') { // Option+D types a special letter on a Mac, so this looks at the key itself
+    e.preventDefault(); Music.start(); return void s.playDaily(); }
+  if (s.state === 'title' && key === 'p') { Board.save('part', 1 - s.shownPart()); return void s.scene.restart({}); }
   if (s.state === 'title' && key === 'c') return void s.nextSuit();
   if (s.state === 'title' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return void s.nextMode(e.key === 'ArrowLeft' ? -1 : 1);
   if (s.state === 'title' && key === 't') { Music.start(); return void s.playTutorial(); }

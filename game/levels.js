@@ -87,7 +87,8 @@ const walls1 = [
   [3712, 320, 32, 240], [3808, 272, 32, 288], // shortcut from the lower decks to the top deck
 ];
 
-const KINDS = { w: 'walker', f: 'flyer', m: 'biped', k: 'knight' };
+const KINDS = { w: 'walker', f: 'flyer', m: 'biped', k: 'knight', h: 'hound', t: 'toad', e: 'eye', T: 'tank' };
+const FLIES = ['flyer', 'eye'], MECHS = ['biped', 'tank']; // mechs drop upgrades
 
 // ---------- Room builder: lays a level out from left to right ----------
 // Every room is a stack of at least five layers. Some lead up, some lead down, and one goes straight across.
@@ -95,13 +96,13 @@ const KINDS = { w: 'walker', f: 'flyer', m: 'biped', k: 'knight' };
 const LAYER = 96; // px between the floors of a room, with a step halfway
 
 function build(x, y, o) {
-  const L = { platforms: [], main: [], walls: [], gems: [], enemies: [], food: [], dashes: [], checkpoints: [], movers: [] };
+  const L = { platforms: [], main: [], walls: [], gems: [], enemies: [], food: [], dashes: [], checkpoints: [], movers: [], rings: [], pits: [] };
   let next = 0, owed = 0, floors = 0, crowd = o.crowd[0];
   let left = null; // the room before: how high and how low it reaches
 
   const deck = (px, py, w, main = true) => { const d = [px, py, w]; L.platforms.push(d); if (main) L.main.push(d); return d; };
   const gem = (px, py) => L.gems.push([px, py]);
-  const flyer = (px, py) => L.enemies.push(['flyer', px, py, 40]);
+  const flyer = (px, py, type = 'flyer') => L.enemies.push([type, px, py, 40]);
   const save = (px, py) => L.checkpoints.push([px, py]);
 
   // Fills a floor with gems, food and enemies. from: the side the player arrives on, which is kept clear.
@@ -113,7 +114,7 @@ function build(x, y, o) {
     const n = Math.floor(owed); owed -= n;
     for (let i = 0; i < n; i++) {
       const type = KINDS[o.foes[next++ % o.foes.length]], ex = at(n === 1 ? w - 130 : 220 + (w - 260) * i / (n - 1));
-      if (type === 'flyer') flyer(ex, py - 60); else L.enemies.push([type, ex, py, 40]);
+      if (FLIES.includes(type)) flyer(ex, py - 60, type); else L.enemies.push([type, ex, py, 40]);
     }
   };
 
@@ -214,6 +215,56 @@ function build(x, y, o) {
       gem(x + w - 100, low);
       return { w, out: y, top: y - 144, bottom: low };
     },
+    // Chasms too wide to jump, with a ring over each to swing from. Or walk along the bottom and climb out at the end.
+    G() {
+      const k = o.swings, w = 160 + k * 224 + (k - 1) * 96 + 208, end = x + w - 208, low = y + 192;
+      deck(x, y, 160, false); save(x + 30, y); gem(x + 100, y);
+      for (let j = 0; j < k; j++) {
+        const gx = x + 160 + j * 320;
+        L.rings.push([gx + 112, y - 120]); gem(gx + 80, y - 10); gem(gx + 144, y - 10);
+        if (j === k - 1) continue;
+        const island = deck(gx + 224, y, 96, false); gem(gx + 272, y);
+        if (o.moving && j % 2) L.movers.push({ deck: island, x: gx + 224, range: 32, phase: j * Math.PI });
+        L.food.push([gx + 250, y]); flyer(gx + 272, y - 110);
+      }
+      L.main.push(L.platforms.find(d => d[0] === x && d[1] === y));
+      fill(deck(x, low, w), 'left');
+      deck(end + 112, y + 144, 96); deck(end, y + 96, 96); deck(end + 112, y + 48, 96); deck(end, y, 208);
+      return { w, out: y, top: y - 144, bottom: low };
+    },
+    // Swing or die: chasms with nothing underneath, in a storm that jetpacks can't fly in
+    B() {
+      let cx = x + 160;
+      deck(x, y, 160); save(x + 30, y); gem(x + 100, y);
+      o.deep.forEach((rings, j) => { // how many rings each chasm has
+        const wide = 288 + (rings - 1) * 176, last = j === o.deep.length - 1;
+        for (let r = 0; r < rings; r++) { L.rings.push([cx + 144 + r * 176, y - 120]); gem(cx + 144 + r * 176, y - 30); }
+        L.pits.push([cx, y, wide]); cx += wide;
+        deck(cx, y, last ? 208 : 128);
+        if (!last) { gem(cx + 90, y); L.food.push([cx + 50, y]); if (j % 2 === 0) save(cx + 30, y); cx += 128; }
+      });
+      return { w: cx + 208 - x, out: y, top: y - 144, bottom: y };
+    },
+    // Only in daily challenges: a floor with a path of platforms over it, different every time
+    R() {
+      const n = 5 + Math.floor(o.random() * 3), low = y + 192;
+      deck(x, y, 160); save(x + 30, y); gem(x + 100, y);
+      let px = x + 160, py = y;
+      for (let j = 0; j < n; j++) {
+        px += 32 + Math.floor(o.random() * 3) * 16;
+        py += j === n - 1 ? 0 : 48 * (Math.floor(o.random() * 3) - 1); py = Math.min(y + 48, Math.max(y - 144, py));
+        const w = 96 + 32 * Math.floor(o.random() * 3), d = deck(px, py, w);
+        gem(px + w / 2, py);
+        if (w > 128) L.enemies.push([o.random() < 0.5 ? 'hound' : 'walker', px + w / 2, py, 40]); else if (o.random() < 0.4) flyer(px + w / 2, py - 90, o.random() < 0.5 ? 'eye' : 'flyer');
+        if (o.random() < 0.3) L.food.push([px + 30, py]);
+        px += d[2];
+      }
+      const end = px + 48, out = py; // level with the last platform, or a step from it
+      fill(deck(x, low, end + 208 - x, false), 'left');
+      for (let h = low - 48, k = 0; h > out; h -= 48, k++) deck(end + (k % 2 ? 0 : 112), h, 96, false);
+      deck(end, out, 208);
+      return { w: end + 208 - x, out, top: y - 192, bottom: low };
+    },
   };
 
   return {
@@ -236,7 +287,7 @@ function build(x, y, o) {
       if (!left.wall) x += 32;
       deck(x, y, 1952); save(x + 30, y); // the game adds a pile of food here
       // Flyers notice the player from 140 px away, so none may live near a checkpoint
-      L.enemies = L.enemies.filter(([type, ex, ey]) => type !== 'flyer' || L.checkpoints.every(([cx, cy]) => Math.hypot(ex - cx, ey - cy + 24) > 200));
+      L.enemies = L.enemies.filter(([type, ex, ey]) => !FLIES.includes(type) || L.checkpoints.every(([cx, cy]) => Math.hypot(ex - cx, ey - cy + 24) > 200));
       const boss = arena(x, y);
       const top = Math.min(boss.top, ...L.platforms.map(p => p[1] - 150), ...L.walls.map(w => w[1] - 20));
       return { ...L, ...boss, top, platforms: [...L.platforms, ...boss.platforms] };
@@ -269,11 +320,16 @@ const plan = (rooms, o) => {
 // pace: how much faster the boss warns, attacks and recovers.
 // rage: the share of the Guardian's health at which it gets angry. roof: height where the ship ends and space begins.
 // Rooms: A zigzag up, V zigzag down, C climb a shaft, T tower up, F well down, L leap across with dashes.
-// foes: the order enemies appear in (w walker, f flyer, m mech, k saber knight).
+// foes: the order enemies appear in (w walker, f flyer, m mech, k saber knight, h hound, t toad, e eye, T tank).
 // crowd: enemies per floor in the first room and in the last. layers: floors in a room. steps: ledges in towers and wells (9, 13 or 17).
 // boss kinds: mech, saber or gun (fight like the player), or both (switches weapons).
 // calm: only its attacks hurt, not its body. waves: sends waves along the floor in a second phase, at half health.
 // moving: the islands in L rooms slide from side to side.
+// swings: chasms in a G room, which has rings to swing from with the grappling hook.
+// deep: rings over each chasm of a B room, which has no floor underneath. Jetpacks don't work there.
+// Extras for the bosses of part 2. rank: how many attacks a mech knows. blink: appears behind you. rain: bolts fall from the sky. calls: bugs come to help.
+// heal: health from one piece of food. paint: color of the enemies. alien: on the planet, with its own sky and ground.
+// Every six levels are a part, which is a run of its own.
 // To add a level, copy a line and change the letters.
 const LEVELS = [
   { name: 'DERELICT DECKS', boss: { kind: 'mech', name: 'GUARDIAN MECH' }, damage: 1, health: 1, speed: 1, bossHealth: 200, bossDamage: 1, pace: 1, rage: 0.35, roof: 0, ...level1 },
@@ -287,7 +343,25 @@ const LEVELS = [
     ...plan('ACFTLAVCT', { foes: 'kwmfwk', crowd: [1.7, 2.2], layers: 6, steps: 13, leaps: 2, moving: true }) },
   { name: 'NO RETURN', boss: { kind: 'both', name: 'THE DARK MARINE', color: 0, slash: 6 }, damage: 8, health: 9, speed: 1.5, bossHealth: 6300, bossDamage: 10, pace: 1.35, rage: 1, roof: 640, haze: 0x700818, final: true,
     ...plan('CAVTLFACVT', { foes: 'kwfmkwfwk', crowd: [1.8, 2.3], layers: 7, steps: 17, leaps: 3, moving: true }) },
+
+  // ---------- Part 2: crash-landed on a strange planet ----------
+  { name: 'CRASH SITE', boss: { kind: 'mech', name: 'THE SCRAP MECH', calm: true, rank: 3 }, damage: 7, health: 8.5, speed: 1.3, heal: 4, bossHealth: 4200, bossDamage: 6, pace: 1.3, rage: 0.4, roof: 99999, alien: true, paint: '#30b0ff',
+    ...plan('AGVBCLFGATBV', { foes: 'wmhfmwhemfwm', crowd: [1.4, 1.7], layers: 5, steps: 9, leaps: 2, swings: 2, deep: [1, 1] }) },
+  { name: 'RUST CANYON', boss: { kind: 'saber', name: 'THE GREEN BLADE', color: 0x3ce8a0, slash: 1, blink: true }, damage: 8, health: 9.5, speed: 1.3, heal: 4, bossHealth: 5200, bossDamage: 8, pace: 1.25, rage: 0.5, roof: 99999, alien: true, haze: 0x904010, paint: '#50e030',
+    ...plan('GTVBGCFLABVGA', { foes: 'mhkwtfmwhetm', crowd: [1.4, 1.8], layers: 5, steps: 13, leaps: 2, swings: 3, deep: [1, 1, 1] }) },
+  { name: 'THE DEAD CITY', boss: { kind: 'gun', name: 'THE SHADOW TROOPER', rain: true, calls: true }, damage: 8, health: 10.5, speed: 1.35, heal: 5, bossHealth: 2700, bossDamage: 7, pace: 1.3, rage: 0.5, roof: 99999, alien: true, haze: 0x401070, paint: '#ff40c0',
+    ...plan('CGAFBTGVLBCFGA', { foes: 'emhtwmkefmhw', crowd: [1.5, 1.9], layers: 6, steps: 13, leaps: 3, swings: 3, deep: [1, 2, 1], moving: true }) },
+  { name: 'THE WAR FACTORY', boss: { kind: 'mech', name: 'THE WAR MECH', rank: 6 }, damage: 9, health: 11.5, speed: 1.4, heal: 5, bossHealth: 6000, bossDamage: 9, pace: 1.35, rage: 0.6, roof: -900, alien: true, haze: 0x702808, paint: '#ffb020',
+    ...plan('TGVCBALFGCBVTF', { foes: 'Tkmhewtmkfhwe', crowd: [1.5, 2], layers: 6, steps: 13, leaps: 3, swings: 3, deep: [2, 1, 1], moving: true }) },
+  { name: 'THE HIVE', boss: { kind: 'saber', name: 'THE GOLDEN BLADE', color: 0xffb040, slash: 3, waves: true, blink: true }, damage: 10, health: 12.5, speed: 1.45, heal: 6, bossHealth: 8600, bossDamage: 12, pace: 1.35, rage: 0.7, roof: 99999, alien: true, haze: 0x205010, paint: '#a0e020',
+    ...plan('GACFBGLVTBGAFCB', { foes: 'mtwhekmtfmhew', crowd: [1.6, 2.1], layers: 6, steps: 13, leaps: 3, swings: 3, deep: [1, 2, 2], moving: true }) },
+  { name: 'THE LAST SIGNAL', boss: { kind: 'both', name: 'THE WARLORD', color: 0xe83cb0, slash: 2, waves: true, blink: true, rain: true, calls: true }, damage: 11, health: 14, speed: 1.5, heal: 6, bossHealth: 4700, bossDamage: 10, pace: 1.35, rage: 0.8, roof: 99999, alien: true, haze: 0x700818, paint: '#ff3030', final: true,
+    ...plan('CGVTBGLAFBGCVTBFA', { foes: 'kheTwtkefhkwtme', crowd: [1.7, 2.2], layers: 6, steps: 17, leaps: 3, swings: 4, deep: [2, 1, 2], moving: true }) },
 ];
+const PART_SIZE = 6, PARTS_OF = LEVELS.length / PART_SIZE;
+const partOf = level => Math.floor(level / PART_SIZE); // 0 or 1
+// Everyone starts part 2 with the same gear: as strong as you can get in part 1. Mechs drop the shotgun and the boomerang, then better versions of everything
+const PART2_START = { health: 35, gun: 18, saber: 18, speed: 8, drops: 0, food: 10, jet: true, jetLevel: 4, hook: true };
 // Fuel cans for the jetpack: only a few, spread evenly along the level on floors with room for one
 const still = (l, deck) => !l.movers.some(m => m.deck === deck);
 const fuelSpots = (l, count) => {
@@ -334,11 +408,14 @@ const laserSpots = (l, count) => {
   }
   return picked;
 };
-LEVELS.forEach((l, i) => { l.gemsNeeded = Math.round(l.gems.length * 0.45); 
+const outfit = (l, i) => { // i: where it comes in the game, counted from 0
+  l.gemsNeeded = Math.round(l.gems.length * 0.45);
   l.fuel = i < 2 ? [] : [...fuelSpots(l, 3 + Math.floor(i / 2)), [l.gateX - 40, l.gateY]]; // none before the jetpack; the last one is right before the boss
   l.vents = ventSpots(l, 5 + Math.floor(i / 2));
-  l.lasers = i < 3 ? [] : laserSpots(l, i * 2 - 2); // 4, 6 and 8 of them in the last three levels
-});
+  l.lasers = i < 3 ? [] : laserSpots(l, i < 6 ? i * 2 - 2 : i - 1); // 4, 6 and 8 of them at the end of part 1, then 5 to 10
+  return l;
+};
+LEVELS.forEach(outfit);
 
 // ---------- Difficulty ----------
 // score: the final time is multiplied by this for the leaderboard. health: extra health for the player.
@@ -347,26 +424,73 @@ const MODES = {
   easy: { score: 4, health: 5, foes: 0.7, damage: 0.6, speed: 0.85, boss: 0.6, pace: 0.8, about: '10 health, fewer and weaker enemies. Final time x4' },
   normal: { score: 1, health: 0, foes: 1, damage: 1, speed: 1, boss: 1, pace: 1, about: 'the usual game' },
   hard: { score: 0.5, health: -2, foes: 1.25, damage: 1.15, speed: 1.06, boss: 1.1, pace: 1.05, about: '3 health, more and stronger enemies. Final time /2' },
+  daily: { score: 1, health: 0, foes: 1, damage: 1, speed: 1, boss: 1, pace: 1, hidden: true },
+};
+
+// ---------- Daily challenge ----------
+// Every day has its own level, which is in no other part of the game, and a twist. Both are made from the date, so everyone gets the same.
+// only: the one weapon allowed (0 saber, 1 blaster, 2 shotgun, 3 boomerang). power and pain: damage you do and take. run: your speed.
+const TWISTS = [
+  { name: 'LOW GRAVITY', about: 'you jump much higher', gravity: 0.55 },
+  { name: 'BOOMERANG ONLY', about: 'no other weapons', only: 3 },
+  { name: 'GLASS CANNON', about: 'you hit twice as hard, and so do they', power: 2, pain: 2 },
+  { name: 'ENDLESS JETPACK', about: 'your fuel never runs out', fuel: true },
+  { name: 'SHOTGUN ONLY', about: 'no other weapons', only: 2 },
+  { name: 'DOUBLE ENEMIES', about: 'twice as many, and twice the drops', double: true },
+  { name: 'SPEED DEMON', about: 'you run 50% faster', run: 1.5 },
+  { name: 'SABER ONLY', about: 'no other weapons', only: 0 },
+  { name: 'NO FOOD', about: 'nothing to eat except at the boss', noFood: true },
+  { name: 'BLASTER ONLY', about: 'no other weapons', only: 1 },
+];
+const DAILY_START = { health: 20, gun: 9, saber: 12, speed: 5, drops: 0, food: 6, jet: true, jetLevel: 2, shotgun: true, boomerang: true, hook: true };
+const DAILY_NAMES = [['FROZEN', 'BURNING', 'SUNKEN', 'HAUNTED', 'GOLDEN', 'BROKEN', 'SILENT', 'TOXIC', 'FORGOTTEN', 'CRYSTAL', 'STORMY', 'RUSTED', 'SECRET'],
+  ['ENGINE', 'GARDEN', 'TOWER', 'MINE', 'STATION', 'TEMPLE', 'HARBOR', 'LAB', 'BRIDGE', 'VAULT', 'NEST']];
+const DAILY_BOSSES = ['THE CRUSHER', 'THE STRANGER', 'THE HUNTER', 'THE PHANTOM', 'THE COLLECTOR', 'THE WARDEN', 'THE COMET', 'THE JUDGE', 'THE SHARK'];
+const DAILY_COLORS = [[0xff3030, 4], [0x3ce8a0, 1], [0xffb040, 3], [0xa040ff, 5], [0xe83cb0, 2], [0x48b8ff, 0]]; // saber color and slash picture
+
+function dailyLevel(day, twist) {
+  let seed = day * 2654435761 >>> 0;
+  const random = () => { seed = seed + 0x6D2B79F5 >>> 0; let t = seed; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const any = list => list[Math.floor(random() * list.length)], mix = list => list.map(v => [random(), v]).sort((a, b) => a[0] - b[0]).map(v => v[1]);
+  // Always two rooms that only daily challenges have, one or two to swing in, and the rest at random
+  const rooms = mix(['R', 'R', any(['G', 'B']), ...mix(['A', 'V', 'C', 'T', 'F', 'L', 'G', 'B']).slice(0, 4)]).join('').replace(/^[BT]/, 'R').replace(/B/g, twist.gravity ? 'G' : 'B'); // in low gravity you float past the rings
+  const kind = any(['mech', 'saber', 'gun', 'both']), [color, slash] = any(DAILY_COLORS), skills = mix(['blink', 'rain', 'calls', 'waves']).slice(0, 2);
+  const boss = { kind, name: DAILY_BOSSES[day % DAILY_BOSSES.length], color, slash, rank: 3 + Math.floor(random() * 4) };
+  skills.forEach(k => { boss[k] = true; });
+  return outfit({
+    name: 'THE ' + DAILY_NAMES[0][day * 5 % 13] + ' ' + DAILY_NAMES[1][day * 3 % 11], boss, damage: 4, health: 5, speed: 1.2, heal: 3,
+    bossHealth: { mech: 3400, saber: 4600, gun: 2000, both: 2800 }[kind], bossDamage: 5, pace: 1.15, rage: 0.5,
+    alien: random() < 0.5, roof: any([-99999, -400, 99999]), haze: any([0x0a4a50, 0x702808, 0x501060, 0x700818, 0x205010, 0x103070]), paint: any(['#30b0ff', '#50e030', '#ff40c0', '#ffb020', '#ff3030', '#a040ff']),
+    ...plan(rooms, { foes: mix([...'mmwfkhtew', any(['T', 'k'])]).join(''), crowd: [1.1, 1.6], layers: 5, steps: any([9, 13]), leaps: 2 + Math.floor(random() * 2), swings: 2, deep: [1, 1], moving: random() < 0.5, random }),
+  }, 4);
+}
+
+let today = null; // the level takes a moment to build, so it is kept
+const daily = (now = new Date()) => {
+  const day = Math.round(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 864e5);
+  if (!today || today.day !== day) today = { day, date: new Date(day * 864e5).toISOString().slice(0, 10), level: dailyLevel(day, TWISTS[day * 3 % TWISTS.length]), twist: TWISTS[day * 3 % TWISTS.length] };
+  return today;
 };
 
 // ---------- Medals ----------
 // Gold needs a final time under this many seconds, silver under one and a half times that. Bronze is for beating the level.
-const GOLD = [150, 140, 135, 135, 190, 275];
+const GOLD = [150, 140, 135, 135, 190, 275, 130, 140, 150, 175, 210, 250];
 const medal = (level, ms) => (ms < GOLD[level] * 1000 ? 'GOLD' : ms < GOLD[level] * 1500 ? 'SILVER' : 'BRONZE');
 
 // Filled in by loadLevel, so the rest of the game can use them directly
-let LEVEL, PLATFORMS, WALLS, GEMS, ENEMIES, FOOD, FUEL, VENTS, CHECKPOINTS, MOVERS, LASERS, GATE_X, GATE_Y, ARENA_L, WORLD_W, WORLD_TOP, ROOF;
+let LEVEL, PLATFORMS, WALLS, GEMS, ENEMIES, FOOD, FUEL, VENTS, CHECKPOINTS, MOVERS, LASERS, RINGS, PITS, GATE_X, GATE_Y, ARENA_L, WORLD_W, WORLD_TOP, ROOF;
 const WORLD_H = 690; // the bottom edge
-function loadLevel(level, mode = 'normal') {
+function loadLevel(level, mode = 'normal', twist = {}) {
   const m = MODES[mode], hits = n => Math.max(1, Math.round(n * m.damage));
   LEVEL = { ...level, health: level.health * m.foes, speed: level.speed * m.speed, damage: hits(level.damage),
     bossHealth: Math.round(level.bossHealth * m.boss), bossDamage: hits(level.bossDamage), pace: level.pace * m.pace };
-  MOVERS = LEVEL.movers || []; LASERS = LEVEL.lasers || [];
+  MOVERS = LEVEL.movers || []; LASERS = LEVEL.lasers || []; RINGS = LEVEL.rings || []; PITS = LEVEL.pits || [];
   ({ walls: WALLS, gems: GEMS, enemies: ENEMIES, food: FOOD, fuel: FUEL, vents: VENTS, checkpoints: CHECKPOINTS, gateX: GATE_X, gateY: GATE_Y, arenaL: ARENA_L, width: WORLD_W, top: WORLD_TOP } = LEVEL);
   ROOF = Math.max(LEVEL.roof, WORLD_TOP);
-  if (mode === 'easy') ENEMIES = ENEMIES.filter(([type], i) => type === 'biped' || i % 3 !== 2); // mechs stay, because they drop upgrades
-  if (mode === 'hard') ENEMIES = [...ENEMIES, ...ENEMIES.filter(([type], i) => (type === 'walker' || type === 'knight') && i % 2 === 0).map(([type, x, y, range]) => [type, x + 40, y, range])
-    .filter(([, x, y]) => LEVEL.platforms.some(([px, py, pw]) => py === y && x > px + 20 && x < px + pw - 20) && WALLS.every(([wx, wy, ww, wh]) => x < wx - 20 || x > wx + ww + 20 || y <= wy || y - 40 >= wy + wh))];
+  if (mode === 'easy') ENEMIES = ENEMIES.filter(([type], i) => MECHS.includes(type) || i % 3 !== 2); // mechs stay, because they drop upgrades
+  if (twist.noFood) FOOD = [];
+  if (mode === 'hard' || twist.double) ENEMIES = [...ENEMIES, ...ENEMIES.filter(([type], i) => twist.double || (type === 'walker' || type === 'knight') && i % 2 === 0).map(([type, x, y, range]) => [type, x + 40, y, range])
+    .filter(([type, x, y]) => FLIES.includes(type) || LEVEL.platforms.some(([px, py, pw]) => py === y && x > px + 20 && x < px + pw - 20) && WALLS.every(([wx, wy, ww, wh]) => x < wx - 20 || x > wx + ww + 20 || y <= wy || y - 40 >= wy + wh))];
   PLATFORMS = [...LEVEL.platforms, ...WALLS.map(([x, y, w]) => [x, y, w, 'solid'])]; // walls can be stood on
 }
 loadLevel(LEVELS[0]);
