@@ -130,7 +130,7 @@ class Game extends Phaser.Scene {
   init(data) {
     const saved = Board.load('mode', 'normal');
     this.daily = data.daily || null; this.twist = this.daily ? this.daily.twist : {}; // the daily challenge is a single level with a twist
-    this.levelNo = data.level || 0; this.mode = this.daily ? 'daily' : data.tutorial || !MODES[saved] ? 'normal' : saved; this.tutorial = !!data.tutorial; this.solo = !!data.solo || this.tutorial; this.go = !!data.go;
+    this.levelNo = data.level || 0; this.teamRun = !!data.team; this.net = null; this.mode = this.daily ? 'daily' : data.team ? data.team.mode : data.tutorial || !MODES[saved] ? 'normal' : saved; this.tutorial = !!data.tutorial; this.solo = !!data.solo || this.tutorial; this.go = !!data.go;
     this.lesson = { no: 0 };
     this.up = data.up || { health: 0, gun: 0, saber: 0, speed: 0, drops: 0, food: 0 };
     this.up.jet = this.up.jet || this.levelNo > 1; // the jetpack comes from the level 2 boss
@@ -142,6 +142,7 @@ class Game extends Phaser.Scene {
     this.splits = data.splits || []; this.clockOn = true; // the clock stops when a boss dies and starts with the next level
     this.levelTime = 0; this.levelDeaths = this.deaths; this.picks = 0; this.hasSaber = this.levelNo > 0 || !!this.daily; this.lastSwingAt = -999;
     loadLevel(this.tutorial ? TUTORIAL : this.daily ? this.daily.level : LEVELS[this.levelNo], this.mode, this.twist);
+    if (this.teamRun) LEVEL.bossHealth = Math.round(LEVEL.bossHealth * TEAM.boss);
     this.suitsBefore = null; this.path = []; // where the player was, for the ghost of a later run
     const ghost = this.solo && !this.tutorial && !this.daily && Board.load('ghost-' + this.mode + '-' + (this.levelNo + 1), null);
     this.ghostPath = ghost ? ghost.path.split(' ').map(p => p.split(',').map(Number)) : null;
@@ -190,11 +191,12 @@ class Game extends Phaser.Scene {
     if (this.landStep) this.physics.world.off('worldstep', this.landStep);
     this.landStep = () => {
       this.collideWalls(p.body); this.landOnPlatforms(p.body); this.pullRope(p.body);
-      this.keepFlyersOut();
+      if (!this.guest()) this.keepFlyersOut();
     };
     this.physics.world.on('worldstep', this.landStep);
     this.physics.add.collider(p, this.gate);
     this.physics.add.overlap(p, this.gemGroup, (_, g) => {
+      if (this.net) this.net.send('gem', this.round, g.id);
       this.fx('hit', g.x, g.y); this.tweens.killTweensOf(g); this.gemsTaken.add(g.id); g.destroy(); this.gems++;
     });
     this.physics.add.overlap(p, this.foodGroup, (_, f) => { // eaten if hurt, carried if healthy, left alone if the bag is full
@@ -217,11 +219,12 @@ class Game extends Phaser.Scene {
       if (e.mode !== 'stun' && !(this.now < e.passUntil) && e.type !== 'knight' && !e.duelist && !harmless) this.hurt(e.x, e === this.boss ? 1 : undefined); // knights only hurt with their sabers. Touching a boss mech costs 1 health, its attacks cost more
       if (flies(e)) this.flyerRetreat(e); // back off after contact instead of hovering on the player
     });
-    this.physics.add.overlap(p, this.enemyShots, (_, s) => { if (this.hurt(s.x)) s.destroy(); });
+    this.physics.add.overlap(p, this.enemyShots, (_, s) => { if (this.hurt(s.x)) this.cutShot(s); });
 
     this.pickups = this.physics.add.group({ allowGravity: false });
-    this.physics.add.overlap(p, this.pickups, (_, u) => { this.fx('hit', u.x, u.y); u.icon.destroy(); u.destroy(); this.upgrade(u.kind); });
+    this.physics.add.overlap(p, this.pickups, (_, u) => { if (this.state === 'down') return; this.fx('hit', u.x, u.y); u.icon.destroy(); u.destroy(); this.upgrade(u.kind); });
     this.savePoint();
+    if (this.teamRun) this.startTeam(); else $('mate').hidden = true;
     this.blade = this.add.graphics().setDepth(5.5);
     this.slash = this.add.sprite(0, 0, 'swing0-0').setDepth(6).setVisible(false);
     this.slash.on('animationcomplete', () => this.slash.setVisible(false));
@@ -259,7 +262,7 @@ class Game extends Phaser.Scene {
 
   dailyMenu() {
     const d = daily(), best = Board.dailyBest(d.date);
-return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twist.name + (best ? ', your best ' + Board.time(best) : '') + '</small>';
+    return '<i>Option+D: DAILY CHALLENGE    F: PLAY WITH A FRIEND</i>\n<small>' + d.level.name + ', ' + d.twist.name + (best ? ', your best ' + Board.time(best) : '') + '</small>';
   }
 
   // Everyone gets the same gear, so only skill counts
@@ -347,14 +350,14 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
   // ---------- Moving platforms and lasers ----------
   moveDecks() {
     MOVERS.forEach(m => {
-      const x = m.x + Math.sin(this.now / 800 + m.phase) * m.range, dx = x - m.deck[0];
+      const x = m.x + Math.sin(this.clock() / 800 + m.phase) * m.range, dx = x - m.deck[0];
       m.deck[0] = x; m.parts.forEach(o => { o.x += dx; });
       if (this.standingOn === m.deck) this.player.x += dx;
     });
   }
 
   laserAt(delay) { // on, warn or off
-    const t = (this.now + delay) % LASER.every;
+    const t = (this.clock() + delay) % LASER.every;
     return t < LASER.on ? 'on' : t > LASER.every - LASER.warn ? 'warn' : 'off';
   }
 
@@ -390,6 +393,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
       (this.levelNo === 1 ? '\nQ switches between lightsaber and gun' : this.levelNo === 2 ? '\nJetpack: hold Space in the air' : this.levelNo === PART_SIZE ? '\nWeapons: 1-4 or Q. Hook: hold F near a ring' : ''), 4500);
   }
 
+  say(text, ms) { this.toast(text, ms); if (this.net) this.net.send('say', this.round, text, ms); } // to both players
   toast(text, ms = 2500) { $('toast').textContent = text; this.toastUntil = this.now + ms; }
 
   makeAnims() {
@@ -734,21 +738,27 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
   dropUpgrade(e) {
     if (this.dropped.has(e.id)) return;
     this.dropped.add(e.id);
-    this.addPickup(e.x, e.homeY - 24, this.nextDrop());
+    const { x, y } = this.net ? { x: this.player.x, y: this.player.y - 30 } : { x: e.x, y: e.homeY - 24 }; // in a team both players get their own, wherever they are
+    this.addPickup(x, y, this.nextDrop());
     const beaten = [...this.dropped].filter(id => id !== 'help').length; // a better jetpack comes on top of the usual drop
     if (beaten === 2 && this.levelNo && !this.part) { // and so does the next gadget
       const kind = Object.keys(GADGETS).find(k => !this.up[k] && this.pickups.getChildren().every(u => u.kind !== k));
-      if (kind) this.addPickup(e.x, e.homeY - 50, kind);
+      if (kind) this.addPickup(x + 24, y - 26, kind);
     }
-    if (this.up.jet && beaten === JET_MECH && this.up.jetLevel + this.pickups.getChildren().filter(u => u.kind === 'jetpack').length < JETPACKS.length - 1) this.addPickup(e.x, e.homeY - 50, 'jetpack');
+    if (this.up.jet && beaten === JET_MECH && this.up.jetLevel + this.pickups.getChildren().filter(u => u.kind === 'jetpack').length < JETPACKS.length - 1) this.addPickup(x - 24, y - 26, 'jetpack');
   }
 
   addPickup(x, y, kind) {
     const u = this.pickups.create(x, y, 'bubble').play('bubble').setDepth(4).setScale(0.8);
-    u.kind = kind; u.icon = this.add.image(x, y, 'icon-' + ({ shotPlus: 'shotgun', boomPlus: 'boomerang' }[kind] || kind)).setDepth(4.1);
+    u.mine = !!this.net; u.kind = kind; u.icon = this.add.image(x, y, 'icon-' + ({ shotPlus: 'shotgun', boomPlus: 'boomerang' }[kind] || kind)).setDepth(4.1);
   }
 
-  upgrade(kind) {
+  upgrade(kind, heard) { // heard: the other player picked up the boss's prize
+    if (this.teamRun && (kind === 'lightsaber' || kind === 'jetpack' && !this.up.jet)) {
+      if (this.prized) return;
+      this.prized = true; if (this.net && !heard) this.net.send('prize', this.round, kind);
+      this.pickups.getChildren().slice().forEach(u => { if (u.kind === kind) { u.icon.destroy(); u.destroy(); } });
+    }
     if (kind === 'lightsaber') { // dropped by the level 1 Guardian
       this.hasSaber = true; this.useGun = this.alt = false; this.chargeStart = null; this.invulnUntil = this.now + 9999;
       this.toast('YOU GOT A LIGHTSABER!\nTry it: J or X', 3000);
@@ -850,7 +860,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
       this.bossActive = false; this.boss = null;
       this.cameras.main.setBounds(0, WORLD_TOP, WORLD_W, WORLD_H - WORLD_TOP);
     }
-    this.setCrouch(false); this.loadPoint(); this.resetPlayer(); this.hp = this.tutorial ? this.maxHp() : this.saved.hp; this.spawnEnemies();
+    this.setCrouch(false); this.loadPoint(); this.resetPlayer(); this.hp = this.tutorial ? this.maxHp() : this.teamRun ? Math.max(this.saved.hp, Math.ceil(this.maxHp() / 2)) : this.saved.hp; this.spawnEnemies();
     if (this.tutorial) this.lesson.on = this.lesson.done = false; // the lesson starts over
     this.state = 'play';
   }
@@ -868,6 +878,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
 
   die() {
     if (this.state !== 'play') return;
+    if (this.net) return this.goDown();
     this.hp = 0; this.state = 'dead'; this.deaths++; this.respawnAt = this.now + 1200; this.chargeStart = null;
     this.player.setAccelerationX(0).setVelocityX(0).setAlpha(1); this.anim('die'); this.swing = null; this.hook = this.thrown = null;
   }
@@ -1052,6 +1063,11 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
 
   // A saber strike by an enemy. The player blocks it by swinging a saber at the same moment.
   strike(e, reach, bothSides) {
+    if (this.net && this.net.host) this.net.send('strike', this.round, e.net, Math.round(e.x), Math.round(e.y), e.dir, reach, !!bothSides); // the friend's computer checks if it hits them
+    return this.asMe(() => this.struck(e, reach, bothSides));
+  }
+
+  struck(e, reach, bothSides) {
     const p = this.player, ahead = (p.x - e.x) * e.dir;
     if (Math.abs(p.y - e.y) > 44 || ahead > reach || ahead < (bothSides ? -reach : -12)) return 'miss';
     const swungAt = this.now - this.lastSwingAt, facing = this.swingAll || (e.x - p.x) * this.lastSwingFace > -8;
@@ -1080,6 +1096,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
       this.swing = { start: now, until: now + 150, hit: new Set(), face, spin: this.combo === 2 };
       this.lastSwingAt = now; this.lastSwingFace = face; this.swingAll = this.combo === 2;
       this.swingBuffer = 0; this.dashAttack(150);
+      if (this.net) this.net.send('swing', this.round, this.combo, w.tint, w.reach, face);
       this.slash.setVisible(true).setFlipX(face < 0).setScale(w.reach / (this.combo === 2 ? 28 : 44)).play('swing' + this.combo + '-' + w.tint);
     }
     const s = this.swing;
@@ -1100,8 +1117,10 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
       if (now < this.safeUntil) this.lesson.dashHits++;
       this.damage(e, s.spin ? Math.ceil(w.damage * 1.5) : w.damage, (e.x + p.x) / 2 + s.face * 8, e.body.center.y);
     });
-    this.enemyShots.getChildren().slice().forEach(o => { if (touches(o)) { this.fx('hit', o.x, o.y); o.destroy(); } }); // cuts bolts down
+    this.enemyShots.getChildren().slice().forEach(o => { if (touches(o)) { this.fx('hit', o.x, o.y); this.cutShot(o); } }); // cuts bolts down
   }
+
+  cutShot(s) { if (this.net && s.net) this.net.send('cut', this.round, s.net); s.destroy(); }
 
   drawBlade() {
     const g = this.blade.clear(), p = this.player, w = this.weapon();
@@ -1122,8 +1141,8 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
     }
     this.drawHook(g);
     if (this.thrown) this.drawBoomerang(g, this.thrown.x, this.thrown.y, this.now / 45, this.thrown.color);
-    if (w.boomerang && !this.thrown && this.state !== 'dead' && p.visible) this.drawBoomerang(g, p.x + (p.flipX ? -12 : 12), p.y + (this.crouching ? 7 : 0), p.flipX ? 2.6 : -1.4, w.color, 8);
-    if (w.gun || w.boomerang || this.state === 'dead' || this.state === 'title' && !p.visible) return;
+    if (w.boomerang && !this.thrown && this.state !== 'dead' && this.state !== 'down' && p.visible) this.drawBoomerang(g, p.x + (p.flipX ? -12 : 12), p.y + (this.crouching ? 7 : 0), p.flipX ? 2.6 : -1.4, w.color, 8);
+    if (w.gun || w.boomerang || this.state === 'dead' || this.state === 'down' || this.state === 'title' && !p.visible) return;
     const face = p.flipX ? -1 : 1, s = this.swing;
     let angle = this.now < this.dashUntil ? 2.9 : -0.9; // held up in front, trailing behind in a dash
     if (s) angle = Phaser.Math.Linear(-2.2, s.spin ? 4 : 0.7, Math.min(1, (this.now - s.start) / 110)) * (this.combo === 1 ? -1 : 1) + (this.combo === 1 ? -0.9 : 0);
@@ -1270,7 +1289,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
   }
 
   shoot(x, y, dir, level) { // level 0 is a normal shot, 1-3 are charged
-    this.gunBuffer = 0; this.dashAttack(100);
+    this.gunBuffer = 0; this.dashAttack(100); if (this.net) this.net.send('fire', this.round, x, y, dir, level);
     const charged = level > 0, L = CFG.chargeLevels[level - 1];
     const s = this.shots.create(x, y, charged ? 'charged' : 'bullet').setFlipX(dir < 0).setDepth(6);
     if (charged) { s.play('charged').setScale(CFG.blastScale); s.body.setSize(34, 30); this.cameras.main.shake(50 + level * 30, 0.003 * level); }
@@ -1284,7 +1303,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
   // ---------- Shotgun ----------
   blast(x, y, dir) {
     const c = CFG.shotgun, damage = this.weapon().damage;
-    this.gunBuffer = 0; this.dashAttack(100);
+    this.gunBuffer = 0; this.dashAttack(100); if (this.net) this.net.send('fire', this.round, x, y, dir, -1);
     for (let i = 0; i < c.pellets; i++) {
       const a = (i / (c.pellets - 1) - 0.5) * 2 * c.spread, s = this.shots.create(x, y, 'bullet').setFlipX(dir < 0).setDepth(6).setScale(0.8);
       s.body.setSize(10, 6); s.setRotation(a * dir);
@@ -1329,7 +1348,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
       e.pushDir = Math.sign(e.x - p.x) || t.dir;
       this.damage(e, t.damage, t.x, t.y);
     });
-    this.enemyShots.getChildren().slice().forEach(o => { if (touches(o)) { this.fx('hit', o.x, o.y); o.destroy(); } }); // cuts bolts down
+    this.enemyShots.getChildren().slice().forEach(o => { if (touches(o)) { this.fx('hit', o.x, o.y); this.cutShot(o); } }); // cuts bolts down
   }
 
   drawBoomerang(g, x, y, angle, color, size = 11) {
@@ -1416,7 +1435,8 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
       const air = FLIES.includes(type), e = this.enemies.create(x, air ? surface : surface - t.floorGap, type).play(type).setDepth(4).setScale(t.scale || 1);
       e.body.setSize(t.w, t.h, false).setOffset((e.width - t.w) / 2, air ? t.top || 20 : e.height - t.h);
       const hp = Math.round(t.hp * LEVEL.health);
-      Object.assign(e, { id, chasing: false, type, hp, maxHp: hp, homeX: x, homeY: surface, range, dir: -1, mode: 'move', until: this.now + 1500, phase: x, hopAt: 0 });
+      Object.assign(e, { id, chasing: false, type, hp, maxHp: hp, homeX: x, homeY: surface, range, dir: -1, mode: 'move', until: this.now + 1500, phase: x, hopAt: 0, net: id < 0 ? ++this.netNo : id });
+      if (id < 0 && this.net && this.net.host) this.net.send('call', this.round, e.net, [type, x, surface, range]);
       if (!air) this.standOn(e, PLATFORMS.find(([px, py, w]) => py === surface && x >= px && x <= px + w));
     return e;
   }
@@ -1435,6 +1455,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
 
   // Nobody shoots or jumps at a player waiting at the last checkpoint, unless the player attacked in the last 3 seconds
   atCheckpoint() {
+    if (this.mine) return this.mate.safe;
     const p = this.player, [cx, cy] = CHECKPOINTS[this.checkpoint], attacked = Math.max(this.lastSwingAt, this.threwAt || 0, this.nextShot - (this.reload || 0));
     return Math.abs(p.x - cx) < 60 && Math.abs(p.body.bottom - cy) < 20 && this.now - attacked > 3000;
   }
@@ -1479,19 +1500,29 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
   }
 
   damage(e, amount, x, y) {
+    if (this.guest()) { this.net.send('hit', this.round, e.net, amount, e.pushDir || 1, Math.round(x), Math.round(y)); e.hp = Math.max(1, e.hp - amount); return void this.fx('hit', x, y); } // the host's computer decides what happens
     e.hp -= amount * (this.twist.power || 1); e.flashUntil = this.now + 70;
     if (!MECHS.includes(e.type)) e.staggerUntil = this.now + 160; // mechs are too heavy to knock back
     this.fx('hit', x, y);
     if (e.hp > 0) return;
     if (e === this.boss) return this.win();
+    if (this.net) this.net.send('dead', this.round, e.net);
+    this.fall(e);
+  }
+
+  fall(e) {
     this.lesson.kills++;
     if (MECHS.includes(e.type) && !this.tutorial) this.dropUpgrade(e);
     this.fx('boom', e.x, e.y); this.cameras.main.shake(70, 0.005); e.destroy();
   }
 
   updateEnemies() {
-    const p = this.player, now = this.now;
-    this.enemies.getChildren().slice().forEach(e => {
+    if (this.guest()) return this.followHost();
+    this.enemies.getChildren().slice().forEach(e => { if (this.net) this.aimed(e, () => this.updateEnemy(e)); else this.updateEnemy(e); });
+  }
+
+  updateEnemy(e) {
+      const p = this.player, now = this.now;
       if (e.dying) return;
       if (e === this.boss) return this.updateBoss(e);
       const base = TYPES[e.type], dx = p.x - e.x;
@@ -1578,7 +1609,6 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
         }
       }
       e.setFlipX(t.facesLeft ? e.dir > 0 : e.dir < 0);
-    });
   }
 
   // A flyer is always in exactly one mode: move (patrol), chase, retreat or home.
@@ -1624,6 +1654,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
 
   flyerRetreat(e) {
     if (e.mode === 'retreat') return;
+    if (this.guest()) { e.mode = 'retreat'; return this.net.send('back', this.round, e.net); }
     e.mode = 'retreat'; e.until = this.now + 1800; e.awayX = Math.sign(e.x - this.player.x) || 1;
   }
 
@@ -1652,13 +1683,14 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
 
   // ---------- Boss ----------
   startBoss() {
+    if (this.net) { if (this.net.host) this.net.send('boss', this.round); this.enterArena(); }
     this.bossActive = true; this.checkpoint = CHECKPOINTS.length - 1; this.savePoint();
     this.setGate(true);
     this.cameras.main.setBounds(ARENA_L, GATE_Y - 236, WORLD_W - ARENA_L, 310);
     if (LEVEL.boss.kind !== 'mech') return this.startDuel();
     const b = this.boss = this.enemies.create(ARENA_L + 420, GATE_Y - 40, 'mech').play('mech').setDepth(4);
     b.body.setSize(36, 50, false).setOffset(30, 30);
-    Object.assign(b, { hp: LEVEL.bossHealth, mode: 'walk', until: this.now + 1200, dir: -1, calls: 0 });
+    Object.assign(b, { hp: LEVEL.bossHealth, mode: 'walk', until: this.now + 1200, dir: -1, calls: 0, net: 999 });
   }
 
   // Every attack blinks first. Later Guardians know more attacks, use them faster and call for help.
@@ -1678,7 +1710,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
       const side = dx => Phaser.Math.Clamp(b.x + dx, ARENA_L + 40, WORLD_W - 40);
       [-160, 160].forEach(dx => this.spawnEnemy(['flyer', side(dx), GATE_Y - 170, 40], -1));
       if (no >= 5) this.spawnEnemy(['knight', side(p.x < b.x ? 200 : -200), GATE_Y, 80], -1);
-      this.toast(LEVEL.boss.name + ' CALLS FOR HELP', 1500);
+      this.say(LEVEL.boss.name + ' CALLS FOR HELP', 1500);
     }
 
     if (b.mode === 'walk') {
@@ -1740,7 +1772,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
     const { kind, name } = LEVEL.boss;
     const b = this.boss = this.enemies.create(ARENA_L + 420, GATE_Y - 34, kind === 'gun' ? 'trooper' : 'knight').setDepth(4).setScale(1.4);
     b.body.setSize(20, 34, false).setOffset(27.5, 14);
-    Object.assign(b, { duelist: true, saber: kind !== 'gun', hp: LEVEL.bossHealth, mode: 'stalk', until: this.now + 1200, dir: -1, vy: 0, moves: 0, dodgeAt: 0, chaseAt: 0, climbAt: 0, dropUntil: 0, comboAt: 0, escapeAt: 0, keep: 0, grounded: true, calls: 0, drops: 0, rainAt: 0, blinkAt: this.now + 5000 });
+    Object.assign(b, { duelist: true, saber: kind !== 'gun', hp: LEVEL.bossHealth, mode: 'stalk', until: this.now + 1200, dir: -1, vy: 0, moves: 0, dodgeAt: 0, chaseAt: 0, climbAt: 0, dropUntil: 0, comboAt: 0, escapeAt: 0, keep: 0, grounded: true, calls: 0, drops: 0, rainAt: 0, blinkAt: this.now + 5000, net: 999 });
     this.toast(name + (b.saber ? '\nSwing at the same time to block its saber' : ''), 3000);
   }
 
@@ -1763,7 +1795,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
     if (LEVEL.boss.calls && b.calls < 2 && b.hp < LEVEL.bossHealth * (2 - b.calls) / 3) { // help arrives at two thirds and one third health
       b.calls++;
       [-160, 160].forEach(dx => this.spawnEnemy(['flyer', Phaser.Math.Clamp(b.x + dx, ARENA_L + 40, WORLD_W - 40), GATE_Y - 170, 40], -1));
-      this.toast(LEVEL.boss.name + ' CALLS FOR HELP', 1500);
+      this.say(LEVEL.boss.name + ' CALLS FOR HELP', 1500);
     }
     if (LEVEL.boss.rain && rage && b.mode !== 'stun' && now > b.rainAt) { // once it is angry, bolts fall around you every few seconds
       const first = b.drops <= 0; if (first) b.drops = 5;
@@ -1773,7 +1805,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
     }
     if (LEVEL.boss.waves && !b.angry && b.grounded && b.hp < LEVEL.bossHealth / 2 && b.mode !== 'slash') { // second phase
       b.angry = true; b.waveAt = 0; next('power', 1100);
-      this.toast(LEVEL.boss.name + ' IS FURIOUS\nJump over its waves, or cut them', 3000);
+      this.say(LEVEL.boss.name + ' IS FURIOUS\nJump over its waves, or cut them', 3000);
       this.cameras.main.shake(400, 0.01);
     }
     if (b.mode === 'stalk' && b.angry && b.grounded && dist > 90 && now > b.waveAt) {
@@ -1926,6 +1958,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
   }
 
   win() {
+    if (this.net) { if (this.net.host) this.net.send('win', this.round); this.rise(0.5); }
     this.clockOn = false; this.splits = [...this.splits, this.playTime];
     this.enemyShots.clear(true, true);
     this.enemies.getChildren().filter(e => e !== this.boss).forEach(e => e.destroy());
@@ -1942,7 +1975,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
   finishLevel() {
     this.state = 'win'; this.canRestart = false; this.suitsBefore = this.suitsBefore || suitsOpen();
     this.hook = this.thrown = null;
-    if (!this.tutorial && !this.daily) {
+    if (!this.tutorial && !this.daily && !this.teamRun) {
       this.oldLevelBest = Board.levelDone(this.levelNo, this.score(this.levelTime), this.mode === 'normal' ? undefined : this.mode);
       this.savePath();
       if (this.deaths === this.levelDeaths) Board.save('flawless', true);
@@ -1952,6 +1985,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
     this.chargeGlow.setVisible(false); this.charge = this.level = 0;
     this.time.delayedCall(this.levelNo > 1 || this.tutorial ? 2200 : 300, () => {
       this.picks = this.solo || this.lastLevel() ? 0 : 2; $('toast').textContent = '';
+      if (this.teamRun) return this.showTeamClear();
       const run = { ms: this.score(this.playTime), mode: MODES[this.mode].score === 1 ? undefined : this.mode, note: 'Your time: ' + this.scoreText(this.playTime), deaths: this.deaths };
       if (this.daily) Board.finish({ ...run, list: 'daily/' + this.daily.date }, () => this.showClear());
       else if (!this.solo && this.lastLevel()) {
@@ -1963,6 +1997,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
 
   // Between levels: two weapon upgrades, each for either weapon
   showClear() {
+    if (this.teamRun) return this.showTeamClear();
     if (this.tutorial) {
       this.canRestart = true;
       return showMsg('<b>TUTORIAL DONE</b>\nYou know everything you need. Great job!\nReal levels are bigger, with more enemies, but the moves are the same.\nIf a fight is hard, dash away, eat, and try again.\n\nEnter: start the real game\nT: title screen');
@@ -2023,14 +2058,17 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
 
     if (this.state === 'title' && start && this.shownPart()) return void this.startRun();
     if (this.state === 'title' && start) { this.state = 'play'; showMsg(''); this.announceLevel(); }
-    if ((this.state === 'play' || this.state === 'dead') && this.clockOn) { this.playTime += delta; this.levelTime += delta; }
+    if ((this.state === 'play' || this.state === 'dead' || this.state === 'down') && this.clockOn) { this.playTime += delta; this.levelTime += delta; }
+    if (this.net) this.updateTeam();
     this.moveDecks();
     if (this.state === 'play') {
       this.updatePlayer();
       this.updateProgress();
-    } else if (this.state === 'dead' && this.now > this.respawnAt) this.respawn();
+    } else if (this.state === 'down') this.tryBoss();
+    else if (this.state === 'dead' && this.now > this.respawnAt) this.respawn();
     else if (this.state === 'win' && this.picks > 0) this.keys.slots.forEach((ks, i) => { if (ks.map(k => Phaser.Input.Keyboard.JustDown(k)).some(Boolean)) this.pick(i); });
     else if (this.state === 'win' && this.canRestart && start) {
+      if (this.teamRun) return void this.goOn();
       this.canRestart = false; showMsg('');
       if (this.tutorial) return void this.scene.restart({ go: true });
       if (this.daily) return void this.playDaily(this.daily);
@@ -2039,24 +2077,25 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
       return void this.scene.restart(!this.lastLevel() ? { level: next, up: this.up, deaths: this.deaths, playTime: this.playTime, splits: this.splits, starts: this.starts } : {});
     }
 
-    if (this.state === 'play' || this.state === 'dead') this.updateEnemies();
+    if (this.state === 'play' || this.state === 'dead' || this.state === 'down') this.updateEnemies();
     this.moveThrown();
     if (this.state !== 'play') this.chargeGlow.setVisible(false);
 
     const cam = this.cameras.main;
-    [this.shots, this.enemyShots].forEach(g => g.getChildren().slice().forEach(s => {
-      if (s.x < cam.scrollX - 30 || s.x > cam.scrollX + VIEW_W + 30 || s.y < cam.scrollY - 30 || s.y > cam.scrollY + VIEW_H + 30) s.destroy();
+    const seen = s => this.net && this.net.host && Math.abs(s.x - this.mate.x) < VIEW_W && Math.abs(s.y - this.mate.y) < VIEW_H; // by the friend
+    [this.shots, this.enemyShots, ...(this.net ? [this.mateShots] : [])].forEach(g => g.getChildren().slice().forEach(s => {
+      if (!(g === this.enemyShots && seen(s)) && (s.x < cam.scrollX - 30 || s.x > cam.scrollX + VIEW_W + 30 || s.y < cam.scrollY - 30 || s.y > cam.scrollY + VIEW_H + 30)) s.destroy();
       else if (s.from !== undefined && Math.abs(s.x - s.from) > CFG.shotgun.range) s.destroy(); // pellets don't fly far
       else if (WALLS.some(([x, y, w, h]) => s.x > x && s.x < x + w && s.y > y && s.y < y + h)) { this.fx('hit', s.x, s.y); s.destroy(); }
-      else if (g === this.shots && this.gate.body.enable && Math.abs(s.x - GATE_X) < 8) { this.fx('hit', s.x, s.y); s.destroy(); }
+      else if (g !== this.enemyShots && this.gate.body.enable && Math.abs(s.x - GATE_X) < 8) { this.fx('hit', s.x, s.y); s.destroy(); }
     }));
     if (this.clockOn && !this.tutorial && this.state !== 'title') this.recordPath();
     this.drawGhost(); this.updateLasers();
-    this.updateBackdrop(cam); this.drawBars(); this.drawBlade();
+    this.updateBackdrop(cam); this.drawBars(); this.drawBlade(); if (this.teamRun) this.drawMate();
     if (this.toastUntil && this.now > this.toastUntil) { $('toast').textContent = ''; this.toastUntil = 0; }
     this.pickups.getChildren().forEach(u => { // upgrades drift to the player when close
       const d = Phaser.Math.Distance.BetweenPoints(u, this.player);
-      if (d < 110 && this.state === 'play') this.physics.moveToObject(u, this.player, 160); else u.setVelocity(0, 0);
+      if ((d < 110 || u.mine) && this.state === 'play') this.physics.moveToObject(u, this.player, u.mine ? 420 : 160); else u.setVelocity(0, 0);
       u.icon.setPosition(u.x, u.y);
     });
     if (this.state !== 'title') Music.play(this.state === 'win' ? 'win' : this.boss ? 'boss' : LEVEL.alien ? 'planet' : 'explore');
@@ -2078,15 +2117,28 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
     this.regrowFood();
     const x = this.player.x;
     if (x > GATE_X - 800 && Math.abs(this.player.y - GATE_Y) < 500) this.stockPile(this.maxFood());
-    CHECKPOINTS.forEach((c, i) => { // saves your place, but does not heal
+    CHECKPOINTS.forEach((c, i) => {
       if (i > this.checkpoint && Math.abs(x - c[0]) < 24 && Math.abs(this.player.y + 24 - c[1]) < 90) {
-        this.checkpoint = i; if (i === CHECKPOINTS.length - 1 && !this.tutorial) this.catchUp(); this.savePoint(); this.fx('hit', c[0], c[1] - 26);
-        if (!this.toastUntil && !this.tutorial) this.toast('CHECKPOINT', 1000);
+        if (this.net) this.net.send('flag', this.round, i);
+        this.reachFlag(i);
       }
     });
     this.flags.forEach((f, i) => f.setFillStyle(i < this.checkpoint ? 0x48b8ff : 0x5a4a40));
     if (!this.gateOpen && this.gems >= LEVEL.gemsNeeded) { this.gateOpen = true; this.setGate(false); }
-    if (this.gateOpen && !this.bossActive && x > GATE_X + 26 && this.player.y < GATE_Y) this.startBoss();
+    this.tryBoss();
+  }
+
+  // The fight starts when a player goes through the gate. In a team the host's computer decides, and brings both in
+  tryBoss() {
+    const inside = p => p.x > GATE_X + 26 && p.y < GATE_Y;
+    if (this.gateOpen && !this.bossActive && this.clockOn && !this.guest() && (this.state === 'play' && inside(this.player) || this.mateUp() && inside(this.mate))) this.startBoss();
+  }
+
+  // Saves your place, but does not heal
+  reachFlag(i) {
+    const c = CHECKPOINTS[i];
+    this.checkpoint = i; if (i === CHECKPOINTS.length - 1 && !this.tutorial) this.catchUp(); this.savePoint(); this.fx('hit', c[0], c[1] - 26);
+    if (!this.toastUntil && !this.tutorial) this.toast('CHECKPOINT', 1000);
   }
 
   // A grate in the floor with air streaming up from it
@@ -2126,15 +2178,16 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
   drawWarning(g) {
     const b = this.boss;
     if (!b || b.duelist || b.mode !== 'warn' && b.mode !== 'slam') return;
+    const p = this.net && b.onMate === this.net.host ? this.mate : this.player; // who it goes for
     const y = GATE_Y, blink = Math.floor(this.now / 70) % 2 ? 0.75 : 0.35, kind = b.mode === 'slam' ? 'slam' : b.attack;
     g.fillStyle(0xff3c28, blink);
     if (kind === 'slam') { // where it will land: follows you until it jumps
-      const x = b.mode === 'slam' ? b.toX : Phaser.Math.Clamp(this.player.x, ARENA_L + 40, WORLD_W - 40);
+      const x = b.mode === 'slam' ? b.toX : Phaser.Math.Clamp(p.x, ARENA_L + 40, WORLD_W - 40);
       g.fillRect(x - 28, y - 4, 56, 4).fillTriangle(x - 7, y - 22, x + 7, y - 22, x, y - 10);
     } else if (kind === 'charge') for (let i = 0; i < 5; i++) { const x = b.x + b.dir * (36 + i * 26); g.fillTriangle(x, y - 16, x, y - 4, x + b.dir * 12, y - 10); } // arrows along its path
     else if (kind === 'rain') g.fillRect(b.x - 12, b.y - 48, 24, 3).fillTriangle(b.x - 7, b.y - 56, b.x + 7, b.y - 56, b.x, b.y - 66); // looks up
     else { // aims at you
-      const x = b.x + b.dir * 24, a = Math.atan2(this.player.y - b.y, this.player.x - x);
+      const x = b.x + b.dir * 24, a = Math.atan2(p.y - b.y, p.x - x);
       for (let i = 1; i < 7; i++) g.fillRect(x + Math.cos(a) * i * 16 - 1, b.y - 2 + Math.sin(a) * i * 16 - 1, 3, 3);
     }
   }
@@ -2172,6 +2225,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
     }
     g.strokeStyle = '#ffffff66'; g.lineWidth = 1; // what is on screen now
     g.strokeRect(X(cam.scrollX) + 0.5, Y(cam.scrollY) + 0.5, VIEW_W * k, VIEW_H * ky);
+    if (this.net) { g.fillStyle = '#000'; g.beginPath(); g.arc(X(this.mate.x), Y(this.mate.y), 6, 0, 7); g.fill(); g.fillStyle = this.mate.doing === 'down' && blink ? '#ff5a3c' : '#ffb347'; g.beginPath(); g.arc(X(this.mate.x), Y(this.mate.y), 4.5, 0, 7); g.fill(); }
     g.fillStyle = '#000'; g.beginPath(); g.arc(X(this.player.x), Y(this.player.y), 6, 0, 7); g.fill();
     g.fillStyle = blink ? '#fff' : '#48b8ff'; g.beginPath(); g.arc(X(this.player.x), Y(this.player.y), 4.5, 0, 7); g.fill();
   }
@@ -2186,7 +2240,7 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
     $('fuelBox').hidden = !this.up.jet; $('fuel').style.width = this.up.fuel / this.jetpack().fuel * 100 + '%'; $('fuel').parentNode.style.width = 9 * this.jetpack().fuel / CFG.jetFuel + 'cqw'; // a bigger tank has a longer bar
     $('lesson').hidden = !this.tutorial || this.state !== 'play' || this.bossActive;
     if (!$('lesson').hidden) { const text = this.lessonText(); if (text !== this.lessonShown) $('lesson').innerHTML = this.lessonShown = text; }
-    $('time').textContent = this.tutorial ? '' : (this.daily ? 'DAILY ' : this.mode === 'normal' ? (this.solo ? 'TIME ' : 'RUN ') : this.mode.toUpperCase() + ' ') + Board.time(this.playTime).slice(0, -1);
+    $('time').textContent = this.tutorial ? '' : (this.teamRun ? 'TEAM ' : this.daily ? 'DAILY ' : this.mode === 'normal' ? (this.solo ? 'TIME ' : 'RUN ') : this.mode.toUpperCase() + ' ') + Board.time(this.playTime).slice(0, -1);
     const w = this.weapon();
     $('ammo').textContent = (this.tutorial || this.daily ? '' : 'LV' + (this.levelNo + 1) + '  ') + w.name;
     $('combo').textContent = w.gun || w.boomerang ? '' : 'COMBO ' + '\u25A0'.repeat(Math.max(0, this.swingsLeft())) + '\u25A1'.repeat(this.swingsUsed);
@@ -2202,6 +2256,8 @@ return '<i>Option+D: DAILY CHALLENGE</i>\n<small>' + d.level.name + ', ' + d.twi
     if (this.boss) $('bossHp').style.width = Math.max(0, this.boss.hp / LEVEL.bossHealth * 100) + '%';
   }
 }
+
+Object.assign(Game.prototype, TeamPlay); // from team.js
 
 const game = new Phaser.Game({
   type: Phaser.CANVAS, // canvas mode lets the game run by double-clicking index.html
@@ -2222,6 +2278,12 @@ window.addEventListener('keydown', e => {
   if (s.state === 'title' && Board.best(s.shownPart()) && /^[1-6]$/.test(key)) { Music.start(); return void s.playLevel(s.shownPart() * PART_SIZE + key * 1 - 1); }
   if (s.state === 'title' && e.altKey && e.code === 'KeyD') { // Option+D types a special letter on a Mac, so this looks at the key itself
     e.preventDefault(); Music.start(); return void s.playDaily(); }
+  if (s.state === 'title' && key === 'f' && !e.altKey && !e.metaKey && !e.ctrlKey) return void Team.lobby();
+  if (s.net && s.state !== 'title') { // a game with a friend does not stop
+    if (e.key === 'Escape' && (s.state === 'play' || s.state === 'down')) { s.teamMenu = !s.teamMenu; showMsg(s.teamMenu ? '<b>TEAM GAME</b>\nThe game goes on, because your friend is still playing!\nEsc: back to the game\nT: leave your friend' : ''); }
+    else if (key === 't' && s.teamMenu) { s.net = null; Team.close(); s.input.keyboard.resetKeys(); showMsg(''); $('toast').textContent = ''; s.scene.restart({}); }
+    return;
+  }
   if (s.state === 'title' && key === 'p') { Board.save('part', 1 - s.shownPart()); return void s.scene.restart({}); }
   if (s.state === 'title' && key === 'c') return void s.nextSuit();
   if (s.state === 'title' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return void s.nextMode(e.key === 'ArrowLeft' ? -1 : 1);

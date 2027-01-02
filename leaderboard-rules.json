@@ -58,6 +58,18 @@
           "$other": { ".validate": false }
         }
       }
+    },
+    "rooms": {
+      "$code": {
+        ".read": true,
+        "$side": {
+          ".write": "$code.matches(/^[A-Z2-9][A-Z2-9][A-Z2-9][A-Z2-9][A-Z2-9]$/) && ($side === 'offer' || $side === 'answer') && (!data.exists() || !newData.exists() || data.child('at').val() < now - 900000)",
+          ".validate": "newData.hasChildren(['sdp', 'at'])",
+          "sdp": { ".validate": "newData.isString() && newData.val().length <= 10000" },
+          "at": { ".validate": "newData.val() === now" },
+          "$other": { ".validate": false }
+        }
+      }
     }
   }
 }

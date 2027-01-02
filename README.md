@@ -16,6 +16,14 @@ In part 1, from level 2, the second mech you beat in a level drops the next gadg
 
 Press Option+D (Alt+D on Windows) on the title screen. Every day has a new level that is nowhere else in the game, with its own map, colors, boss, twist and leaderboard. Everyone gets the same one, with the same gear. It is made from the date by `dailyLevel` in `game/levels.js`, and the twists are `TWISTS` in the same file.
 
+## Play with a friend
+
+Press F on the title screen. One player makes a room and gets a code, and the other types it in on their own computer. The one who made the room picks the level and difficulty.
+
+Both players get every mech's upgrades, gems count for both, and bosses have 70% more health. When you go down, your friend can help you up by standing next to you. After 15 seconds you get up by yourself at the last checkpoint, but not in a boss fight. If you are both down, you both go back to the checkpoint. The game can't be paused. Team runs are not on the leaderboard.
+
+The two computers talk directly to each other (WebRTC), so each can see the other's internet address. The database is only used to find each other, and the room is deleted once both are connected. Some networks, such as at schools, block direct connections. The code is in `game/team.js`.
+
 ## Speedruns
 
 The goal is to beat all six levels of a part as fast as you can. Each part has its own leaderboard. The clock runs while you play and while you are down after dying, and stops when a boss dies, between levels and while paused. After the last boss you can put a nickname on the leaderboard. Your fastest run is remembered, and each level tells you if you are ahead of it.
@@ -57,6 +65,7 @@ Download the repository and open `game/index.html` in Chrome. There is nothing t
 | Play a single level | 1 to 6 on the title screen, after finishing that part |
 | Switch between part 1 and part 2 | P on the title screen |
 | Daily challenge | Option+D (Alt+D) on the title screen |
+| Play with a friend | F on the title screen |
 | Leave a single level | T while paused or after winning |
 | Tutorial | T on the title screen |
 | Difficulty | Left / Right on the title screen |
