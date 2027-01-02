@@ -36,6 +36,9 @@
   #msg u { text-decoration: none; } #msg .GOLD { color: #ffd84a; } #msg .SILVER { color: #d5dde6; } #msg .BRONZE { color: #d08a4a; }
   #msg small { font-size: 1.9cqw; color: #48b8ff; }
   #mate { position: absolute; top: 13.2cqw; left: 2cqw; font-size: 1.7cqw; color: #ffb347; white-space: pre; text-shadow: 0 .2cqw 0 #000; }
+  #chat { position: absolute; left: 2cqw; bottom: 6cqw; width: 36cqw; font-size: 1.7cqw; line-height: 1.4; text-shadow: 0 .2cqw 0 #000, 0 0 .6cqw #000; pointer-events: none; }
+  #chat p { margin: 0 0 .2cqw; padding: 0 .5cqw; width: fit-content; max-width: 100%; box-sizing: border-box; background: #000a10a0; overflow-wrap: anywhere; transition: opacity .6s; } #chat p.old { opacity: 0; } #chat.open p.old { opacity: .7; } #chat p b { color: #ffb347; } #chat p.mine b { color: #48b8ff; }
+  #chat small { font-size: 1.4cqw; opacity: .6; } #chat input { box-sizing: border-box; width: 100%; font: inherit; color: #e8dfc0; background: #0a1a2ae0; border: .2cqw solid #48b8ff; padding: .4cqw; outline: none; pointer-events: auto; }
   #board, #lobby { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; background: #000a10f0; font-size: 2.2cqw; line-height: 1.6; white-space: pre-line; }
   #lobby .go { color: #5fe08a; } #lobby .pick { color: #ffb347; } #lobby .code { font-size: 9cqw; letter-spacing: 1.5cqw; color: #5fe08a; margin-left: 1.5cqw; } #lobby input { text-transform: uppercase; }
   #board b, #lobby b { font-size: 5cqw; line-height: 1.3; color: #ffb347; } #board p, #lobby p { margin: 1cqw 0 0; }
@@ -56,6 +59,7 @@
   <div id="bossBox" hidden><span id="bossName">GUARDIAN MECH</span><br><span class="bar"><i id="bossHp"></i></span></div>
   <div id="lesson" hidden></div>
   <div id="msg"></div>
+  <div id="chat" hidden><div></div><input maxlength="80" placeholder="Enter: send, Esc: close" autocomplete="off" aria-label="Chat message" hidden><small>Enter: chat</small></div>
   <div id="board" hidden></div>
   <div id="lobby" hidden></div>
 </div>

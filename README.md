@@ -20,7 +20,7 @@ Press Option+D (Alt+D on Windows) on the title screen. Every day has a new level
 
 Press F on the title screen. One player makes a room and gets a code, and the other types it in on their own computer. The one who made the room picks the level and difficulty.
 
-Both players get every mech's upgrades, gems count for both, and bosses have 70% more health. When you go down, your friend can help you up by standing next to you. After 15 seconds you get up by yourself at the last checkpoint, but not in a boss fight. If you are both down, you both go back to the checkpoint. The game can't be paused. Team runs are not on the leaderboard.
+Both players get every mech's upgrades, gems count for both, and bosses have 70% more health. When you go down, your friend can help you up by standing next to you. After 15 seconds you get up by yourself at the last checkpoint, but not in a boss fight. If you are both down, you both go back to the checkpoint. The game can't be paused. Press Enter to chat, and Enter again to send. Team runs are not on the leaderboard.
 
 The two computers talk directly to each other (WebRTC), so each can see the other's internet address. The database is only used to find each other, and the room is deleted once both are connected. Some networks, such as at schools, block direct connections. The code is in `game/team.js`.
 
@@ -66,6 +66,7 @@ Download the repository and open `game/index.html` in Chrome. There is nothing t
 | Switch between part 1 and part 2 | P on the title screen |
 | Daily challenge | Option+D (Alt+D) on the title screen |
 | Play with a friend | F on the title screen |
+| Chat in a team game | Enter |
 | Leave a single level | T while paused or after winning |
 | Tutorial | T on the title screen |
 | Difficulty | Left / Right on the title screen |

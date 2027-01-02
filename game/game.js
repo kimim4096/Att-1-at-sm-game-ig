@@ -2280,6 +2280,7 @@ window.addEventListener('keydown', e => {
     e.preventDefault(); Music.start(); return void s.playDaily(); }
   if (s.state === 'title' && key === 'f' && !e.altKey && !e.metaKey && !e.ctrlKey) return void Team.lobby();
   if (s.net && s.state !== 'title') { // a game with a friend does not stop
+    if (e.key === 'Enter' && !(s.state === 'win' && s.canRestart)) { e.preventDefault(); return void Team.openChat(); } // after a level, Enter goes on first
     if (e.key === 'Escape' && (s.state === 'play' || s.state === 'down')) { s.teamMenu = !s.teamMenu; showMsg(s.teamMenu ? '<b>TEAM GAME</b>\nThe game goes on, because your friend is still playing!\nEsc: back to the game\nT: leave your friend' : ''); }
     else if (key === 't' && s.teamMenu) { s.net = null; Team.close(); s.input.keyboard.resetKeys(); showMsg(''); $('toast').textContent = ''; s.scene.restart({}); }
     return;

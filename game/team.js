@@ -29,6 +29,7 @@ const Team = (() => {
     if (kind === 'pong') { const ms = performance.now() - a; t.rtt = t.rtt ? t.rtt * 0.8 + ms * 0.2 : ms; return; }
     if (kind === 'news') { if (m[1] > seen) { seen = m[1]; t.news = m; } return; } // only the latest one matters
     if (kind === 'hello') return hello(a, m[2]);
+    if (kind === 'chat') { if (t.on) say(a, false); return; }
     if (kind === 'away') { t.away = !!a; return; }
     if (kind === 'bye') return lost();
     if (kind === 'level') return t.host ? undefined : begin(a);
@@ -38,7 +39,7 @@ const Team = (() => {
 
   function hello(version, suit) {
     if (version !== TEAM.version) { t.send('hello', TEAM.version, 0); close(); return fail('You two have different versions of the game.\nBoth refresh the page with Cmd+Shift+R (Ctrl+Shift+R), then try again.'); }
-    t.on = true; t.suit = SUITS[suit] ? suit : 0; t.away = false;
+    t.on = true; chat.hidden = false; log.replaceChildren(); t.suit = SUITS[suit] ? suit : 0; t.away = false;
     if (t.host) forget(code);
     step = 'ready'; level = scene().shownPart() * PART_SIZE; draw();
   }
@@ -120,7 +121,7 @@ const Team = (() => {
   function close() { // ends the connection, or stops looking for one
     turn++; t.send('bye');
     if (t.host && code && !t.on) forget(code);
-    const old = pc; pc = sure = fast = null; t.on = false; t.inbox = []; t.news = null; seen = 0; t.rtt = 0; code = '';
+    const old = pc; pc = sure = fast = null; t.on = false; chat.hidden = true; shut(); t.inbox = []; t.news = null; seen = 0; t.rtt = 0; code = '';
     if (old) setTimeout(() => old.close(), 300); // lets the goodbye out first
   }
   t.close = close;
@@ -150,6 +151,26 @@ const Team = (() => {
     const carry = fresh || !s.teamRun ? { up: no ? { ...usualUp(no) } : undefined } : { up: s.up, deaths: s.deaths, playTime: s.playTime, splits: s.splits, starts: s.starts };
     s.scene.restart({ level: no, go: true, team: { mode }, ...carry });
   }
+
+  // ---------- Chat, in the bottom left corner ----------
+  const chat = document.getElementById('chat'), [log, field, hint] = chat.children;
+  function say(text, mine) {
+    text = String(text).trim().slice(0, 80);
+    if (!text) return;
+    const line = el('p', '', mine ? 'mine' : '');
+    line.append(el('b', mine ? 'YOU: ' : 'FRIEND: '), text); log.append(line);
+    while (log.children.length > 6) log.firstChild.remove();
+    setTimeout(() => line.classList.add('old'), 10000); // fades away, and shows again while you type
+  }
+  function shut() { chat.classList.remove('open'); field.hidden = true; hint.hidden = false; field.value = ''; field.blur(); }
+  t.openChat = () => { scene().input.keyboard.resetKeys(); chat.classList.add('open'); field.hidden = false; hint.hidden = true; field.focus(); };
+  ['keydown', 'keyup'].forEach(type => field.addEventListener(type, e => { // typing must not move the player
+    e.stopPropagation();
+    if (type === 'keyup' || e.repeat || e.isComposing) return;
+    if (e.key === 'Enter') { const text = field.value.trim().slice(0, 80); if (text) { t.send('chat', text); say(text, true); } shut(); }
+    else if (e.key === 'Escape') shut();
+  }));
+  field.addEventListener('blur', () => { if (!field.hidden) shut(); });
 
   // ---------- Lobby ----------
   const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
