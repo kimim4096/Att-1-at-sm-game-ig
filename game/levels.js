@@ -341,7 +341,7 @@ const LEVELS = [
     ...plan('TAVCLFAC', { foes: 'mkwfwk', crowd: [1.5, 1.9], layers: 6, steps: 13, leaps: 2, moving: true }) },
   { name: 'THE CORE', boss: { kind: 'saber', name: 'THE VIOLET BLADE', color: 0xa040ff, slash: 5, waves: true }, damage: 6, health: 6.5, speed: 1.4, bossHealth: 9800, bossDamage: 9, pace: 1.35, rage: 0.7, roof: -99999, haze: 0x501060,
     ...plan('ACFTLAVCT', { foes: 'kwmfwk', crowd: [1.7, 2.2], layers: 6, steps: 13, leaps: 2, moving: true }) },
-  { name: 'NO RETURN', boss: { kind: 'both', name: 'THE DARK MARINE', color: 0, slash: 6 }, damage: 8, health: 9, speed: 1.5, bossHealth: 6300, bossDamage: 10, pace: 1.35, rage: 1, roof: 640, haze: 0x700818, final: true,
+  { name: 'NO RETURN', boss: { kind: 'both', name: 'THE DARK MARINE', color: 0, slash: 6, waves: true, blink: true }, damage: 8, health: 9, speed: 1.5, bossHealth: 7200, bossDamage: 10, pace: 1.35, rage: 1, roof: 640, haze: 0x700818, final: true,
     ...plan('CAVTLFACVT', { foes: 'kwfmkwfwk', crowd: [1.8, 2.3], layers: 7, steps: 17, leaps: 3, moving: true }) },
 
   // ---------- Part 2: crash-landed on a strange planet ----------
@@ -355,7 +355,7 @@ const LEVELS = [
     ...plan('TGVCBALFGCBVTF', { foes: 'Tkmhewtmkfhwe', crowd: [1.5, 2], layers: 6, steps: 13, leaps: 3, swings: 3, deep: [2, 1, 1], moving: true }) },
   { name: 'THE HIVE', boss: { kind: 'saber', name: 'THE GOLDEN BLADE', color: 0xffb040, slash: 3, waves: true, blink: true }, damage: 10, health: 12.5, speed: 1.45, heal: 6, bossHealth: 8600, bossDamage: 12, pace: 1.35, rage: 0.7, roof: 99999, alien: true, haze: 0x205010, paint: '#a0e020',
     ...plan('GACFBGLVTBGAFCB', { foes: 'mtwhekmtfmhew', crowd: [1.6, 2.1], layers: 6, steps: 13, leaps: 3, swings: 3, deep: [1, 2, 2], moving: true }) },
-  { name: 'THE LAST SIGNAL', boss: { kind: 'both', name: 'THE WARLORD', color: 0xe83cb0, slash: 2, waves: true, blink: true, rain: true, calls: true }, damage: 11, health: 14, speed: 1.5, heal: 6, bossHealth: 4700, bossDamage: 10, pace: 1.35, rage: 0.8, roof: 99999, alien: true, haze: 0x700818, paint: '#ff3030', final: true,
+  { name: 'THE LAST SIGNAL', boss: { kind: 'both', name: 'THE WARLORD', color: 0xe83cb0, slash: 2, waves: true, blink: true, rain: true, calls: true }, damage: 11, health: 14, speed: 1.5, heal: 6, bossHealth: 5400, bossDamage: 10, pace: 1.4, rage: 1, roof: 99999, alien: true, haze: 0x700818, paint: '#ff3030', final: true,
     ...plan('CGVTBGLAFBGCVTBFA', { foes: 'kheTwtkefhkwtme', crowd: [1.7, 2.2], layers: 6, steps: 17, leaps: 3, swings: 4, deep: [2, 1, 2], moving: true }) },
 ];
 const PART_SIZE = 6, PARTS_OF = LEVELS.length / PART_SIZE;

@@ -150,7 +150,7 @@ class Game extends Phaser.Scene {
   create() {
     this.wearSuit(); this.makeAnims(); this.makeIcons(); this.buildMap();
     this.now = 0; this.state = 'title'; this.gems = 0; this.checkpoint = 0;
-    this.dropped = new Set(); this.useGun = !this.hasSaber; this.swing = null; this.thrown = null; this.hook = null;
+    this.dropped = new Set(); this.useGun = !this.hasSaber; this.swing = null; this.thrown = null; this.hook = null; this.missed = null; // the clock starts again, so a missed throw from the last level would stay on screen
     this.grav = CFG.gravity * (this.twist.gravity || 1); this.physics.world.gravity.y = this.grav;
     if (this.twist.only !== undefined) this.hold(this.twist.only); this.canRestart = false;
     this.boss = null; this.bossActive = false; this.gateOpen = false;
